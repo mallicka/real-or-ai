@@ -11,7 +11,8 @@ Usage: pnpm images:upload [--dir <path>] [--via s3|cf] [--all] [--dry-run]
 
   --dir <path>     content dir (default: $CONTENT_DIR or ../real-or-ai-assets)
   --via s3         (default) S3 API: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET
-  --via cf         run \`cf r2 objects put\` per file (needs R2_BUCKET and a logged-in cf CLI)
+  --via cf         run \`cf r2 objects put\` per file (needs R2_BUCKET and a logged-in cf CLI). This path sets no
+                   Cache-Control; prefer the S3 path so every image gets identical headers.
   --all            upload every normalized image, not only "approved": true entries
   --dry-run        print what would be uploaded; no network, no state changes
 
