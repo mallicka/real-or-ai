@@ -1,10 +1,9 @@
 import { spawn } from "node:child_process";
-import { promises as fs } from "node:fs";
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { CliError, DIR_OPTION, exists, parseCli, resolveContentDir, runMain } from "../lib/cli";
 import { loadManifest } from "../lib/manifest";
 import { loadState, normalizedPath, recordUpload, saveState, type UploadDestination } from "../lib/state";
-import { planUploads } from "../lib/upload-plan";
+import { planUploads, readVerified } from "../lib/upload-plan";
 
 const HELP = `Upload normalized WebPs to the public R2 bucket as img/<public_id>.webp.
 
@@ -15,13 +14,15 @@ Usage: pnpm images:upload [--dir <path>] [--via s3|cf] [--all] [--shuffle] [--fo
   --via cf         run \`cf r2 objects put\` per file (needs R2_BUCKET and a logged-in cf CLI). This path sets no
                    Cache-Control; prefer the S3 path so every image gets identical headers.
   --all            upload every normalized image, not only "approved": true entries
-  --shuffle        upload in random order (so Last-Modified times don't cluster by label or manifest order)
-  --force          re-upload files already recorded as uploaded to this bucket (combine with --shuffle to
-                   re-spread Last-Modified times of an earlier ordered upload)
+  --shuffle        accepted for compatibility; uploads are always in random order (so Last-Modified
+                   times don't cluster by label or manifest order)
+  --force          re-upload files already recorded as uploaded to this bucket (re-spreads the
+                   Last-Modified times of an earlier ordered upload)
   --dry-run        print what would be uploaded; no network, no state changes
 
 Ids already uploaded to R2_BUCKET (R2_ACCOUNT_ID for s3) with the same bytes, as recorded in
-<dir>/.state.json, are skipped. Records from older versions without a bucket count as the current bucket.`;
+<dir>/.state.json, are skipped. Each file is checked against its recorded sha256 before it is
+sent. Records from older versions without a bucket count as the current bucket.`;
 
 const CACHE_CONTROL = "public, max-age=31536000, immutable";
 const CONTENT_TYPE = "image/webp";
@@ -84,14 +85,14 @@ async function main() {
     dest,
     all: Boolean(args.all),
     force: Boolean(args.force),
-    shuffle: Boolean(args.shuffle),
+    shuffle: true, // always; --shuffle is a no-op alias kept for old invocations
     isNormalized: (id) => normalizedIds.has(id),
     pathOf: (id) => normalizedPath(dir, id),
   });
   if (notNormalized) console.warn(`warn: ${notNormalized} selected entr(ies) not normalized yet; run images:normalize`);
   console.log(
     `${todo.length} to upload, ${already} already uploaded ` +
-      `(via ${via}${bucket ? ` to ${bucket}` : ""}${args.force ? ", forced" : ""}${args.shuffle ? ", shuffled" : ""}` +
+      `(via ${via}${bucket ? ` to ${bucket}` : ""}${args.force ? ", forced" : ""}, shuffled` +
       `${dryRun ? ", dry run" : ""})`,
   );
   if (dryRun) {
@@ -100,7 +101,7 @@ async function main() {
   }
   if (!todo.length) return;
 
-  let put: (key: string, file: string) => Promise<void>;
+  let put: (key: string, file: string, body: Buffer) => Promise<void>;
   let target: UploadDestination;
   if (via === "s3") {
     const e = requireEnv(["R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"]);
@@ -112,13 +113,13 @@ async function main() {
       responseChecksumValidation: "WHEN_REQUIRED",
     });
     target = { bucket: e.R2_BUCKET, account: e.R2_ACCOUNT_ID };
-    put = async (key, file) => {
+    put = async (key, _file, body) => {
       // Identical headers for both labels and no custom metadata (anti-leak, §7).
       await s3.send(
         new PutObjectCommand({
           Bucket: e.R2_BUCKET,
           Key: key,
-          Body: await fs.readFile(file),
+          Body: body,
           ContentType: CONTENT_TYPE,
           CacheControl: CACHE_CONTROL,
         }),
@@ -136,7 +137,10 @@ async function main() {
   for (const t of todo) {
     const key = `img/${t.id}.webp`;
     try {
-      await put(key, t.file);
+      // Verify before sending so the recorded digest is the digest of what was uploaded. The cf path
+      // re-reads the file itself; this narrows (but cannot close) the window for a concurrent rewrite.
+      const body = await readVerified(t);
+      await put(key, t.file, body);
       recordUpload(state, t.id, target, { via, outputSha256: t.outputSha256 });
       await saveState(dir, state);
       ok++;

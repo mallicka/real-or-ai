@@ -32,9 +32,9 @@ export async function DELETE(req: Request) {
     if (!ident.user) return error("unauthorized", 401);
     await deleteAccountData(ident.user.id);
     const authUserDeleted = await tryDeleteAuthUser();
-    await signOutServer();
+    const signedOut = await signOutServer();
     await clearAnonCookie();
-    return json({ ok: true, auth_user_deleted: authUserDeleted });
+    return json({ ok: true, auth_user_deleted: authUserDeleted, signed_out: signedOut });
   } catch (err) {
     return handleError(err, "me/delete");
   }

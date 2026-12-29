@@ -1,6 +1,6 @@
 import "server-only";
 import { cookies, headers } from "next/headers";
-import { ensureAnon, ensureProfile } from "./account";
+import { anonHandle, ensureAnon, ensureProfile } from "./account";
 import { getSessionUser, type SessionUser } from "./auth";
 import { ANON_COOKIE, ANON_COOKIE_MAX_AGE, hashIp, hashUa, newUuid, signAnonId, verifyAnonCookie } from "./crypto";
 import { isAdminEmail, isProduction } from "./env";
@@ -36,6 +36,9 @@ export async function clearAnonCookie() {
 export async function getIdentity(opts: { createAnon?: boolean } = {}): Promise<RequestIdentity> {
   const user = await getSessionUser();
   let anonId = await readAnonId();
+  // A validly signed cookie can outlive its row (account deletion removes every claimed
+  // device). Rotate such cookies before anything writes plays.anon_id.
+  if (anonId && opts.createAnon && (await anonHandle(anonId)) === null) anonId = null;
   if (!anonId && opts.createAnon) {
     anonId = newUuid();
     await ensureAnon(anonId);

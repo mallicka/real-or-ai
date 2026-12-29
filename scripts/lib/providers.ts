@@ -70,7 +70,11 @@ export type RetryOptions = {
   onRetry?: (err: unknown, attempt: number, delayMs: number) => void;
 };
 
-/** Retries `fn` on transient failures with exponential backoff (honouring Retry-After). */
+/**
+ * Retries `fn` on transient failures with exponential backoff. `maxDelayMs` caps only the
+ * computed backoff: a server Retry-After is honoured in full, and if it exceeds `maxDelayMs`
+ * we give up (rethrow) rather than retry before the server said to.
+ */
 export async function withRetry<T>(fn: () => Promise<T>, opts: RetryOptions = {}): Promise<T> {
   const attempts = opts.attempts ?? 3;
   const base = opts.baseDelayMs ?? 2000;
@@ -82,7 +86,8 @@ export async function withRetry<T>(fn: () => Promise<T>, opts: RetryOptions = {}
     } catch (err) {
       if (attempt >= attempts || !isTransientError(err)) throw err;
       const hinted = err instanceof ProviderHttpError ? err.retryAfterMs : undefined;
-      const delay = Math.min(max, hinted ?? base * 2 ** (attempt - 1) * (0.75 + Math.random() * 0.5));
+      if (hinted !== undefined && hinted > max) throw err;
+      const delay = hinted ?? Math.min(max, base * 2 ** (attempt - 1) * (0.75 + Math.random() * 0.5));
       opts.onRetry?.(err, attempt, delay);
       await sleep(delay);
     }
@@ -141,24 +146,33 @@ type ReplicatePrediction = {
   urls?: { get?: string };
 };
 
-async function generateReplicate(prompt: string, token: string): Promise<string> {
+/**
+ * Creation and polling are retried separately: once Replicate has accepted a prediction, a
+ * transient poll failure re-polls that prediction's `urls.get` instead of creating another one.
+ */
+async function generateReplicate(prompt: string, token: string, retry: RetryOptions): Promise<string> {
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
-  const res = await fetch(REPLICATE_URL, {
-    method: "POST",
-    headers: { ...headers, Prefer: "wait" },
-    body: JSON.stringify({ input: { prompt, ...REPLICATE_SIZE_INPUT, output_format: "png", num_outputs: 1 } }),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
-  if (!res.ok) throw await httpError("Replicate request failed", res);
-  let pred = (await res.json()) as ReplicatePrediction;
+  let pred = await withRetry(async () => {
+    const res = await fetch(REPLICATE_URL, {
+      method: "POST",
+      headers: { ...headers, Prefer: "wait" },
+      body: JSON.stringify({ input: { prompt, ...REPLICATE_SIZE_INPUT, output_format: "png", num_outputs: 1 } }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!res.ok) throw await httpError("Replicate request failed", res);
+    return (await res.json()) as ReplicatePrediction;
+  }, retry);
   const deadline = Date.now() + REQUEST_TIMEOUT_MS;
   // `Prefer: wait` usually returns a finished prediction; poll if it didn't.
   while (pred.status !== "succeeded" && pred.status !== "failed" && pred.status !== "canceled") {
     if (!pred.urls?.get || Date.now() > deadline) throw new Error("Replicate prediction did not finish in time");
-    await new Promise((r) => setTimeout(r, 1500));
-    const poll = await fetch(pred.urls.get, { headers, signal: AbortSignal.timeout(30_000) });
-    if (!poll.ok) throw await httpError("Replicate poll failed", poll);
-    pred = (await poll.json()) as ReplicatePrediction;
+    const getUrl = pred.urls.get;
+    await (retry.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(1500);
+    pred = await withRetry(async () => {
+      const poll = await fetch(getUrl, { headers, signal: AbortSignal.timeout(30_000) });
+      if (!poll.ok) throw await httpError("Replicate poll failed", poll);
+      return (await poll.json()) as ReplicatePrediction;
+    }, retry);
   }
   if (pred.status !== "succeeded") throw new Error(`Replicate prediction ${pred.status}: ${pred.error ?? "unknown error"}`);
   const url = Array.isArray(pred.output) ? pred.output[0] : pred.output;
@@ -172,13 +186,11 @@ export async function generateImage(
   env: Env = process.env,
   retry: RetryOptions = {},
 ): Promise<Buffer> {
-  const url = await withRetry(
-    () =>
-      provider === "fal"
-        ? generateFal(prompt, val(env, "FAL_KEY")!)
-        : generateReplicate(prompt, val(env, "REPLICATE_API_TOKEN")!),
-    retry,
-  );
+  // Replicate retries internally (see generateReplicate); wrapping it again would re-create predictions.
+  const url =
+    provider === "fal"
+      ? await withRetry(() => generateFal(prompt, val(env, "FAL_KEY")!), retry)
+      : await generateReplicate(prompt, val(env, "REPLICATE_API_TOKEN")!, retry);
   return withRetry(() => download(url), retry);
 }
 

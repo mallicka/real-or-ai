@@ -93,6 +93,12 @@ const NEON_LOCAL_COOKIES = [
 ];
 
 /**
+ * Expiry attributes matching how @neon/auth sets its cookies (path "/", HttpOnly, Secure,
+ * SameSite=Lax). A bare `delete(name)` omits Secure, which browsers reject for `__Secure-` names.
+ */
+export const NEON_COOKIE_EXPIRY = { path: "/", httpOnly: true, secure: true, sameSite: "lax", maxAge: 0 } as const;
+
+/**
  * Signs out server-side (Neon or dev). Returns false when Neon did not confirm the
  * sign-out; the local session cookies are cleared either way so this browser is signed out.
  */
@@ -116,7 +122,7 @@ export async function signOutServer(): Promise<boolean> {
     ok = false;
     console.warn("[auth] signOut failed:", err instanceof Error ? err.message : err);
   }
-  if (!ok) for (const name of NEON_LOCAL_COOKIES) if (jar.has(name)) jar.delete(name);
+  if (!ok) for (const name of NEON_LOCAL_COOKIES) if (jar.has(name)) jar.set(name, "", NEON_COOKIE_EXPIRY);
   return ok;
 }
 

@@ -13,7 +13,7 @@ import { getResult, startPlay, type Identity } from "@/server/game/play";
 import { getStats } from "@/server/game/stats";
 import { addDays, utcDate } from "@/server/game/rules";
 import { ensureScheduled, scheduleDay, unscheduleDay } from "@/server/game/scheduler";
-import { rankOf, topEntries, rebuildBoard } from "@/server/leaderboard/store";
+import { lbKey, rankOf, topEntries, rebuildBoard } from "@/server/leaderboard/store";
 import { setRedisForTests } from "@/server/redis";
 import { runDailyCron } from "@/server/cron";
 import { retireImage, resolveReport } from "@/server/admin";
@@ -60,7 +60,7 @@ describe("leaderboard", () => {
     const fake = new FakeRedis();
     setRedisForTests(fake as unknown as Redis);
     const { a, c } = await scenario();
-    expect(fake.z.get(`lb:${today}`)?.size).toBe(3);
+    expect(fake.z.get(lbKey(today))?.size).toBe(3);
     const viaRedis = await topEntries(today, 100, db);
     setRedisForTests(null);
     const viaPg = await topEntries(today, 100, db);
@@ -87,7 +87,7 @@ describe("leaderboard", () => {
     const r = await topEntries(today, 2, db);
     expect(r.entries).toHaveLength(2);
     expect(r.total).toBe(3);
-    expect(fake.z.get(`lb:${today}`)?.size).toBe(3);
+    expect(fake.z.get(lbKey(today))?.size).toBe(3);
   });
 
   it("limits to top N and includes anonymous handles", async () => {

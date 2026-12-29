@@ -13,7 +13,7 @@ import { getCurrent, getResult, startPlay, submitGuess, type Identity } from "@/
 import { loadPuzzle } from "@/server/game/puzzle";
 import { addDays, utcDate } from "@/server/game/rules";
 import { scheduleDay } from "@/server/game/scheduler";
-import { rankOf, rebuildBoard, topEntries } from "@/server/leaderboard/store";
+import { lbKey, rankOf, rebuildBoard, topEntries } from "@/server/leaderboard/store";
 import { setRedisForTests } from "@/server/redis";
 import { runDailyCron } from "@/server/cron";
 import { getCreditsForViewer } from "@/server/pages";
@@ -147,11 +147,11 @@ describe("leaderboard: Postgres stays the source of truth", () => {
     fake.fail = true;
     await playFull(db, b, 9, 3_000); // recordPlay fails silently
     fake.fail = false;
-    expect(fake.z.get(`lb:${today}`)?.size).toBe(1);
+    expect(fake.z.get(lbKey(today))?.size).toBe(1);
     const r = await getResult(b, undefined, Date.now(), db);
     expect(r.rank).toBe(1);
     expect(r.total_players).toBe(2);
-    expect(fake.z.get(`lb:${today}`)?.size).toBe(2); // repaired
+    expect(fake.z.get(lbKey(today))?.size).toBe(2); // repaired
     const top = await topEntries(today, 10, db);
     expect(top.total).toBe(2);
     expect(top.entries[0].score).toBe(9);
@@ -160,7 +160,7 @@ describe("leaderboard: Postgres stays the source of truth", () => {
   it("a rebuild that fails mid-way never publishes a partial board", async () => {
     const fake = useFake();
     for (let i = 0; i < 3; i++) await playFull(db, await anon(), 5 + i, 3_000);
-    const before = new Map(fake.z.get(`lb:${today}`));
+    const before = new Map(fake.z.get(lbKey(today)));
     const origHset = fake.hset.bind(fake);
     let calls = 0;
     fake.hset = async (k: string, obj: Record<string, string>) => {
@@ -169,7 +169,7 @@ describe("leaderboard: Postgres stays the source of truth", () => {
     };
     const r = await rebuildBoard(today, db);
     expect(r.published).toBe(false);
-    expect(fake.z.get(`lb:${today}`)).toEqual(before);
+    expect(fake.z.get(lbKey(today))).toEqual(before);
     expect([...fake.z.keys()].some((k) => k.includes(":tmp:"))).toBe(false);
   });
 
@@ -177,11 +177,11 @@ describe("leaderboard: Postgres stays the source of truth", () => {
     const fake = useFake();
     await playFull(db, await anon(), 7, 3_000);
     await playFull(db, await anon(), 8, 3_000);
-    fake.z.get(`lb:${today}`)!.set("00000000-0000-0000-0000-000000000000", 1e15); // ghost
+    fake.z.get(lbKey(today))!.set("00000000-0000-0000-0000-000000000000", 1e15); // ghost
     const top = await topEntries(today, 10, db);
     expect(top.total).toBe(2);
     expect(top.entries.map((e) => e.score)).toEqual([8, 7]);
-    expect(fake.z.get(`lb:${today}`)?.size).toBe(2); // repaired
+    expect(fake.z.get(lbKey(today))?.size).toBe(2); // repaired
   });
 
   it("plays longer than an hour rank and display identically in Redis and Postgres", async () => {

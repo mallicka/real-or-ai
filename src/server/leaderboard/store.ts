@@ -8,8 +8,14 @@ import { decodeScore, encodeScore } from "./encoding";
 const { plays, dailyPuzzles } = schema;
 
 const TTL_SEC = 8 * 86_400;
-const lbKey = (date: string) => `lb:${date}`;
-const nameKey = (date: string) => `lbname:${date}`;
+/**
+ * Bump KEY_VERSION whenever the composite score encoding (./encoding) or the hash layout
+ * changes: boards written in an older format are then ignored (and expire via TTL) instead
+ * of being decoded wrongly, and reads fall back to Postgres until the new board is built.
+ */
+const KEY_VERSION = "v2";
+export const lbKey = (date: string) => `lb:${KEY_VERSION}:${date}`;
+export const nameKey = (date: string) => `lbname:${KEY_VERSION}:${date}`;
 
 export type BoardPlay = { id: string; score: number; durationMs: number; submittedAt: Date; handle: string };
 export type BoardEntry = { rank: number; playId: string; handle: string; score: number; durationMs: number };
@@ -198,6 +204,23 @@ export async function rebuildBoard(date: string, dbArg?: DB): Promise<{ count: n
   return { count: fresh.length, published: reconciled === true };
 }
 
+/**
+ * Deletes the Redis board for a day so reads fall back to Postgres (and repair it later).
+ * Returns false if Redis is configured but the delete failed.
+ */
+export async function dropBoard(date: string): Promise<boolean> {
+  // Ignore the error backoff: this usually runs right after a failed Redis write.
+  const r = await getRedis({ ignoreBackoff: true });
+  if (!r) return true;
+  try {
+    await r.del(lbKey(date), nameKey(date));
+    return true;
+  } catch (err) {
+    console.warn("[leaderboard] drop failed:", err instanceof Error ? err.message : err);
+    return false;
+  }
+}
+
 /** Rebuilds at most once per date per instance every REPAIR_COOLDOWN_MS. */
 const REPAIR_COOLDOWN_MS = 30_000;
 const repairAt = new Map<string, number>();
@@ -205,8 +228,12 @@ const repairAt = new Map<string, number>();
 async function repairBoard(date: string, db: DB): Promise<void> {
   const last = repairAt.get(date);
   if (last !== undefined && Date.now() - last < REPAIR_COOLDOWN_MS) return;
-  if (!(await getRedis())) return;
+  // Claim the cooldown before the first await so concurrent callers on this instance skip.
   repairAt.set(date, Date.now());
+  if (!(await getRedis())) {
+    repairAt.delete(date);
+    return;
+  }
   try {
     // A failed publish doesn't hold the cooldown; Redis' own failure backoff limits retries.
     if ((await rebuildBoard(date, db)).published !== true) repairAt.delete(date);

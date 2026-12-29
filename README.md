@@ -43,7 +43,7 @@ pnpm dev
 | `pnpm dev:seed` | DEV ONLY: synthetic placeholder images (abstract shapes) + schedule days |
 | `pnpm images:generate --count N [--approve]` | Generate AI portraits with FLUX.1 [schnell] (fal `FAL_KEY`, preferred, or Replicate `REPLICATE_API_TOKEN`) |
 | `pnpm images:normalize` | 4:5 focal crop → 1024×1280 sRGB WebP, metadata stripped, random public id (idempotent) |
-| `pnpm images:upload [--via cf] [--shuffle] [--force]` | Upload to R2 (S3 API or the `cf` CLI) |
+| `pnpm images:upload [--via cf] [--force]` | Upload to R2 (S3 API or the `cf` CLI) in random order |
 | `pnpm images:ingest [--days N]` | Insert approved images into Postgres and schedule days ahead |
 
 The image pipeline works in a **private content directory outside the repo** (`--dir` or `CONTENT_DIR`, default `../real-or-ai-assets`) that holds `manifest.json`, raw files, normalized output and a state file. Never commit manifests, labels or seeds: this repo is public. See [`docs/IMAGE-SOURCING.md`](docs/IMAGE-SOURCING.md).

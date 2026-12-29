@@ -5,7 +5,7 @@ import { imageUrl } from "./env";
 import { invalidatePuzzleCache } from "./game/puzzle";
 import { addDays, utcDate } from "./game/rules";
 import { ensureScheduled, poolDaysRemaining, unscheduleDay } from "./game/scheduler";
-import { clearAggregateCache, rebuildBoard } from "./leaderboard/store";
+import { clearAggregateCache, dropBoard, rebuildBoard } from "./leaderboard/store";
 
 const { images, imageReports, puzzleItems, dailyPuzzles, auditLog, plays } = schema;
 
@@ -54,6 +54,7 @@ export async function retireImage(imageId: string, actor: string, dbArg?: DB) {
     .where(eq(puzzleItems.imageId, imageId))
     .limit(1);
   let effect: "none" | "unscheduled" | "voided" = "none";
+  let boardRebuilt: boolean | null = null;
   if (slot) {
     if (slot.date > utcDate() && (await unscheduleDay(slot.date, db))) {
       effect = "unscheduled";
@@ -61,12 +62,32 @@ export async function retireImage(imageId: string, actor: string, dbArg?: DB) {
       await voidItem(db, slot.puzzleId, slot.position);
       invalidatePuzzleCache(slot.date);
       clearAggregateCache();
-      await rebuildBoard(slot.date, db);
+      boardRebuilt = await refreshBoardAfterVoid(slot.date, db);
       effect = "voided";
     }
   }
-  await audit(db, actor, "retire_image", imageId, { effect, date: slot?.date ?? null });
-  return { ok: true as const, effect };
+  await audit(db, actor, "retire_image", imageId, { effect, date: slot?.date ?? null, board_rebuilt: boardRebuilt });
+  return { ok: true as const, effect, boardRebuilt };
+}
+
+/**
+ * Voiding changes scores but not board membership, so a Redis board that failed to rebuild
+ * would still pass the member-count freshness check with stale scores. On failure, drop
+ * the Redis board so reads fall back to Postgres (and repair it later).
+ */
+async function refreshBoardAfterVoid(date: string, db: DB): Promise<boolean> {
+  try {
+    const r = await rebuildBoard(date, db);
+    if (r.published !== false) return true;
+  } catch (err) {
+    console.error("[admin] leaderboard rebuild after void threw:", err instanceof Error ? err.message : err);
+  }
+  const dropped = await dropBoard(date);
+  console.error(
+    `[admin] leaderboard rebuild for ${date} failed after voiding an item; ` +
+      (dropped ? "dropped the Redis board, reads use Postgres." : "could not drop the Redis board, it may serve stale scores."),
+  );
+  return false;
 }
 
 async function voidItem(db: DB, puzzleId: string, position: number) {

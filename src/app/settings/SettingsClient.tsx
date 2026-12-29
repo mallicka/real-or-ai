@@ -51,22 +51,7 @@ export function SettingsClient() {
       ) : user ? (
         <>
           <DisplayName initial={user.display_name} handle={user.handle} onSaved={(display_name) => setMe({ ...me, user: { ...user, display_name } })} />
-          <section className="settings-section" aria-labelledby="acct-title">
-            <h2 id="acct-title">Account</h2>
-            <div className="row">
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={async () => {
-                  await signOut(me.auth_mode);
-                  window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
-                  location.reload();
-                }}
-              >
-                Sign out
-              </button>
-            </div>
-          </section>
+          <SignOut mode={me.auth_mode} />
           <DeleteAccount />
         </>
       ) : (
@@ -188,6 +173,43 @@ function DisplayName({
   );
 }
 
+const SIGN_OUT_FAILED_MESSAGE =
+  "We couldn't confirm the sign-out with the auth service. This browser's session was cleared, but the session may still be active elsewhere. Try again in a moment.";
+
+function SignOut({ mode }: { mode: MeDTO["auth_mode"] }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    const ok = await signOut(mode);
+    if (!ok) {
+      setBusy(false);
+      setError(SIGN_OUT_FAILED_MESSAGE);
+      return;
+    }
+    window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
+    location.reload();
+  };
+
+  return (
+    <section className="settings-section" aria-labelledby="acct-title">
+      <h2 id="acct-title">Account</h2>
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <div className="row">
+        <button type="button" className="btn btn-ghost" onClick={run} disabled={busy}>
+          {busy ? "Signing out…" : "Sign out"}
+        </button>
+      </div>
+    </section>
+  );
+}
+
 function DeleteAccount() {
   const router = useRouter();
   const [confirm, setConfirm] = useState("");
@@ -199,9 +221,13 @@ function DeleteAccount() {
     if (confirm !== "DELETE") return;
     setBusy(true);
     setError(null);
-    const r = await api<{ ok: true }>("/api/me", { method: "DELETE", body: { confirm: "DELETE" } });
+    const r = await api<{ ok: true; signed_out?: boolean }>("/api/me", { method: "DELETE", body: { confirm: "DELETE" } });
     setBusy(false);
-    if (r.ok) {
+    if (r.ok && r.data.signed_out === false) {
+      // The data is gone; only the auth-service sign-out wasn't confirmed.
+      window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
+      setError(`Your account data was deleted. ${SIGN_OUT_FAILED_MESSAGE}`);
+    } else if (r.ok) {
       window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
       router.push("/");
     } else {

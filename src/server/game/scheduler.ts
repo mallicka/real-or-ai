@@ -5,6 +5,13 @@ import { addDays, InsufficientPoolError, puzzleNumber, selectDay, utcDate, type 
 
 const { images, dailyPuzzles, puzzleItems } = schema;
 
+/** A picked image stopped being approved (e.g. retired) before the puzzle committed. */
+class PoolChangedError extends Error {
+  constructor() {
+    super("approved pool changed while scheduling");
+  }
+}
+
 export type ScheduleOutcome =
   | { date: string; status: "exists" }
   | { date: string; status: "created"; puzzleNumber: number }
@@ -59,15 +66,18 @@ export async function scheduleDay(date: string, dbArg?: DB): Promise<ScheduleOut
         const puzzleId = inserted[0].id;
         await tx.insert(puzzleItems).values(picked.map((p, position) => ({ puzzleId, position, imageId: p.id })));
         const ids = picked.map((p) => p.id);
-        await tx
+        const claimed = await tx
           .update(images)
           .set({ status: "scheduled", usedOn: date })
-          .where(and(inArray(images.id, ids), eq(images.status, "approved")));
+          .where(and(inArray(images.id, ids), eq(images.status, "approved")))
+          .returning({ id: images.id });
+        // Row locks make this re-check status after any concurrent retirement commits.
+        if (claimed.length !== ids.length) throw new PoolChangedError();
         return { date, status: "created" as const, puzzleNumber: number };
       });
     } catch (err) {
       // Another scheduler grabbed one of our images or the date: retry with a fresh pool.
-      if (isUniqueViolation(err) && attempt < 2) continue;
+      if ((isUniqueViolation(err) || err instanceof PoolChangedError) && attempt < 2) continue;
       throw err;
     }
   }

@@ -21,9 +21,10 @@ export function setRedisForTests(client: Redis | null | undefined) {
   holder.failedUntil = undefined;
 }
 
-export async function getRedis(): Promise<Redis | null> {
+/** `ignoreBackoff` returns the client even during the post-error fallback window. */
+export async function getRedis(opts?: { ignoreBackoff?: boolean }): Promise<Redis | null> {
   if (holder.override !== undefined) return holder.override;
-  if (holder.failedUntil && Date.now() < holder.failedUntil) return null;
+  if (!opts?.ignoreBackoff && holder.failedUntil && Date.now() < holder.failedUntil) return null;
   if (holder.client === undefined) {
     const cfg = redisConfig();
     if (!cfg) {

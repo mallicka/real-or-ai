@@ -14,7 +14,7 @@ This document describes the code in `src/server/**`, `src/app/api/**`, `src/lib/
 | Auth | Better Auth 1.7 + Resend + `user`/`session` tables in our DB | Neon Managed Better Auth (`@neon/auth`) through a restricted proxy; an app-owned `profiles` table (no FK into `neon_auth`); no email code |
 | Stats | `user_stats` table upserted on change | Computed on read from completed plays |
 | % correct | Redis counters / `image_stats` | Aggregated from `play_answers` at result time |
-| Redis keys | `lb`, counters, puzzle cache, rate limits | Only `lb:{date}`, `lbname:{date}`, `rl:*` |
+| Redis keys | `lb`, counters, puzzle cache, rate limits | Only `lb:v2:{date}`, `lbname:v2:{date}`, `rl:*` |
 | Image statuses | ingested / approved / rejected / scheduled / used / retired | approved / scheduled / used / retired (review happens in the offline manifest) |
 | Bot defence | BotID + `bot` / `multi` flags | Rate limits + `too_fast` only. BotID not included. |
 | Cron alerts | Email (`ALERT_EMAIL`) | `console.warn("[cron] ALERT …")` only |
@@ -79,8 +79,8 @@ There is no `user_stats`, `image_stats`, `phash` or `difficulty` column. Migrati
 
 | Key | Type | Contents | TTL |
 |---|---|---|---|
-| `lb:{YYYY-MM-DD}` | ZSET | member = play id, score = composite (§3.1) | 8 days |
-| `lbname:{YYYY-MM-DD}` | HASH | play id → display handle | 8 days |
+| `lb:v2:{YYYY-MM-DD}` | ZSET | member = play id, score = composite (§3.1) | 8 days |
+| `lbname:v2:{YYYY-MM-DD}` | HASH | play id → display handle | 8 days |
 | `rl:{rule}:…` | (managed by `@upstash/ratelimit`) | sliding-window counters, prefix `rl:<ruleName>`, identifier = IP hash / play id / user id / email hash | library-managed |
 
 Nothing else is stored in Redis: no puzzle cache, no % correct counters, no sessions.

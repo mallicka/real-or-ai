@@ -23,7 +23,8 @@ import {
   wasUploaded,
   type State,
 } from "../../scripts/lib/state";
-import { planUploads, shuffled } from "../../scripts/lib/upload-plan";
+import { planUploads, readVerified, shuffled } from "../../scripts/lib/upload-plan";
+import { sha256Hex } from "@/server/crypto";
 
 const ID_A = "A".repeat(22);
 const ID_B = "B".repeat(22);
@@ -102,6 +103,22 @@ describe("planUploads", () => {
     expect(forced.todo.map((t) => t.id)).toEqual([ID_A, ID_B]);
     const mixed = planUploads({ ...base, entries, state, dest: { bucket: "prod" }, force: true, shuffle: true, rand: () => 0 });
     expect(mixed.todo.map((t) => t.id)).toEqual([ID_B, ID_A]);
+  });
+
+  it("shuffles by default when shuffle is omitted", () => {
+    const state = mkState();
+    const out = planUploads({ ...base, shuffle: undefined, entries, state, dest: { bucket: "prod" }, rand: () => 0 });
+    expect(out.todo.map((t) => t.id)).toEqual([ID_B, ID_A]);
+  });
+
+  it("readVerified returns the planned bytes and rejects a file changed since normalize", async () => {
+    const file = path.join(tmp, "verify.webp");
+    const bytes = Buffer.from("normalized bytes");
+    await fs.writeFile(file, bytes);
+    const item = { id: ID_A, file, outputSha256: sha256Hex(bytes) };
+    expect((await readVerified(item)).equals(bytes)).toBe(true);
+    await fs.writeFile(file, "rewritten");
+    await expect(readVerified(item)).rejects.toThrow(/changed since it was normalized/);
   });
 
   it("shuffled is a permutation", () => {
@@ -219,6 +236,76 @@ describe("provider requests and retry", () => {
       }, noSleep),
     ).rejects.toThrow("down");
     expect(k).toBe(3);
+  });
+
+  it("never shortens a server Retry-After; gives up when it exceeds maxDelayMs", async () => {
+    const delays: number[] = [];
+    let n = 0;
+    const out = await withRetry(
+      async () => {
+        if (++n < 2) throw new ProviderHttpError("busy", 429, 20_000);
+        return "ok";
+      },
+      { maxDelayMs: 30_000, sleep: async (ms) => void delays.push(ms) },
+    );
+    expect(out).toBe("ok");
+    expect(delays).toEqual([20_000]);
+
+    let m = 0;
+    const slept: number[] = [];
+    await expect(
+      withRetry(
+        async () => {
+          m++;
+          throw new ProviderHttpError("later", 429, 120_000);
+        },
+        { maxDelayMs: 30_000, sleep: async (ms) => void slept.push(ms) },
+      ),
+    ).rejects.toThrow("later");
+    expect(m).toBe(1);
+    expect(slept).toEqual([]);
+
+    // Computed backoff is still capped.
+    const capped: number[] = [];
+    let k = 0;
+    await withRetry(
+      async () => {
+        if (++k < 2) throw new ProviderHttpError("down", 503);
+        return 1;
+      },
+      { baseDelayMs: 100_000, maxDelayMs: 5, sleep: async (ms) => void capped.push(ms) },
+    );
+    expect(capped).toEqual([5]);
+  });
+
+  it("re-polls an accepted Replicate prediction instead of creating another", async () => {
+    const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: "#000" } }).png().toBuffer();
+    let creates = 0;
+    let polls = 0;
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      const u = String(url);
+      if (u === "https://api.replicate.com/v1/models/black-forest-labs/flux-schnell/predictions") {
+        expect(init?.method).toBe("POST");
+        creates++;
+        return Response.json({ status: "processing", urls: { get: "https://api.replicate.com/v1/predictions/p1" } });
+      }
+      if (u === "https://api.replicate.com/v1/predictions/p1") {
+        polls++;
+        if (polls === 1) return new Response("unavailable", { status: 503 });
+        if (polls === 2) return Response.json({ status: "processing", urls: { get: u } });
+        return Response.json({ status: "succeeded", output: ["https://replicate.delivery/y.png"] });
+      }
+      if (u === "https://replicate.delivery/y.png") return new Response(png);
+      throw new Error(`unexpected ${u}`);
+    });
+    try {
+      const buf = await generateImage("replicate", "p", { REPLICATE_API_TOKEN: "t" }, noSleep);
+      expect(buf.equals(png)).toBe(true);
+      expect(creates).toBe(1);
+      expect(polls).toBe(3);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("asks fal for 1024×1280 and retries a 503", async () => {
