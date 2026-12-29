@@ -1,0 +1,128 @@
+import { spawn } from "node:child_process";
+import { promises as fs } from "node:fs";
+import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { CliError, DIR_OPTION, exists, parseCli, resolveContentDir, runMain } from "../lib/cli";
+import { loadManifest } from "../lib/manifest";
+import { loadState, normalizedPath, saveState } from "../lib/state";
+
+const HELP = `Upload normalized WebPs to the public R2 bucket as img/<public_id>.webp.
+
+Usage: pnpm images:upload [--dir <path>] [--via s3|cf] [--all] [--dry-run]
+
+  --dir <path>     content dir (default: $CONTENT_DIR or ../real-or-ai-assets)
+  --via s3         (default) S3 API: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET
+  --via cf         run \`cf r2 objects put\` per file (needs R2_BUCKET and a logged-in cf CLI)
+  --all            upload every normalized image, not only "approved": true entries
+  --dry-run        print what would be uploaded; no network, no state changes
+
+Already-uploaded ids (recorded in <dir>/.state.json) are skipped.`;
+
+const CACHE_CONTROL = "public, max-age=31536000, immutable";
+const CONTENT_TYPE = "image/webp";
+
+function requireEnv(names: string[]): Record<string, string> {
+  const missing = names.filter((n) => !process.env[n]);
+  if (missing.length) throw new CliError(`missing environment variable(s): ${missing.join(", ")}`);
+  return Object.fromEntries(names.map((n) => [n, process.env[n]!]));
+}
+
+function runCf(args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn("cf", args, { stdio: ["ignore", "inherit", "inherit"], shell: false });
+    child.on("error", (err) =>
+      reject(
+        (err as NodeJS.ErrnoException).code === "ENOENT"
+          ? new CliError("the `cf` CLI was not found on PATH (or use --via s3)")
+          : err,
+      ),
+    );
+    child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`cf exited with code ${code}`))));
+  });
+}
+
+async function main() {
+  const args = parseCli(
+    process.argv.slice(2),
+    { ...DIR_OPTION, via: { type: "string" }, all: { type: "boolean" }, "dry-run": { type: "boolean" } },
+    HELP,
+  );
+  const via = args.via ?? "s3";
+  if (via !== "s3" && via !== "cf") throw new CliError(`--via must be "s3" or "cf" (got "${via}")`);
+  const dryRun = Boolean(args["dry-run"]);
+  const dir = resolveContentDir(args.dir);
+  const entries = await loadManifest(dir);
+  const state = await loadState(dir);
+
+  const todo: { id: string; file: string }[] = [];
+  let notNormalized = 0;
+  let already = 0;
+  for (const e of entries) {
+    if (!args.all && e.approved !== true) continue;
+    const rec = state.normalized[e.file];
+    if (!rec || !(await exists(normalizedPath(dir, rec.public_id)))) {
+      notNormalized++;
+      continue;
+    }
+    if (state.uploaded[rec.public_id]) {
+      already++;
+      continue;
+    }
+    todo.push({ id: rec.public_id, file: normalizedPath(dir, rec.public_id) });
+  }
+  if (notNormalized) console.warn(`warn: ${notNormalized} selected entr(ies) not normalized yet; run images:normalize`);
+  console.log(`${todo.length} to upload, ${already} already uploaded (via ${via}${dryRun ? ", dry run" : ""})`);
+  if (dryRun) {
+    for (const t of todo) console.log(`would upload img/${t.id}.webp`);
+    return;
+  }
+  if (!todo.length) return;
+
+  let put: (key: string, file: string) => Promise<void>;
+  if (via === "s3") {
+    const e = requireEnv(["R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"]);
+    const s3 = new S3Client({
+      region: "auto",
+      endpoint: `https://${e.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+      credentials: { accessKeyId: e.R2_ACCESS_KEY_ID, secretAccessKey: e.R2_SECRET_ACCESS_KEY },
+      requestChecksumCalculation: "WHEN_REQUIRED",
+      responseChecksumValidation: "WHEN_REQUIRED",
+    });
+    put = async (key, file) => {
+      // Identical headers for both labels and no custom metadata (anti-leak, §7).
+      await s3.send(
+        new PutObjectCommand({
+          Bucket: e.R2_BUCKET,
+          Key: key,
+          Body: await fs.readFile(file),
+          ContentType: CONTENT_TYPE,
+          CacheControl: CACHE_CONTROL,
+        }),
+      );
+    };
+  } else {
+    const e = requireEnv(["R2_BUCKET"]);
+    put = (key, file) =>
+      runCf(["r2", "objects", "put", key, "--bucket-name", e.R2_BUCKET, "--content-type", CONTENT_TYPE, "--file", file]);
+  }
+
+  let ok = 0;
+  let failed = 0;
+  for (const t of todo) {
+    const key = `img/${t.id}.webp`;
+    try {
+      await put(key, t.file);
+      state.uploaded[t.id] = { at: new Date().toISOString(), via };
+      await saveState(dir, state);
+      ok++;
+      console.log(`uploaded ${key}`);
+    } catch (err) {
+      if (err instanceof CliError) throw err;
+      failed++;
+      console.warn(`failed ${key}: ${(err as Error).message}`);
+    }
+  }
+  console.log(`Done: ${ok} uploaded, ${failed} failed.`);
+  if (failed) throw new CliError(`${failed} upload(s) failed; re-run to retry`);
+}
+
+runMain(main);
