@@ -84,7 +84,7 @@ export type GuessAcceptedDTO = {
 };
 export type GuessResponseDTO = GuessAcceptedDTO | ResultDTO;
 
-export type LeaderboardEntryDTO = { rank: number; handle: string; score: number; duration_ms: number; is_me: boolean };
+export type LeaderboardEntryDTO = { rank: number; handle: string; score: number; duration_ms: number };
 export type LeaderboardDTO = {
   puzzle_date: string;
   puzzle_number: number | null;
