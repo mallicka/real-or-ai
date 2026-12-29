@@ -85,7 +85,7 @@ export function ScoreCard({
     <Frame>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
         <Brand />
-        <div style={{ fontSize: 36, color: C.ink2, fontWeight: 600 }}>#{number}</div>
+        <div style={{ fontSize: 36, color: C.ink2, fontWeight: 600 }}>{`#${number}`}</div>
       </div>
       <div style={{ display: "flex", alignItems: "flex-end", gap: 40 }}>
         <div style={{ display: "flex", alignItems: "baseline", fontWeight: 800, letterSpacing: -8 }}>
@@ -95,7 +95,7 @@ export function ScoreCard({
         </div>
         <div style={{ display: "flex", flexDirection: "column", paddingBottom: 24 }}>
           <span style={{ fontSize: 34, color: C.ink2 }}>{handle}</span>
-          <span style={{ fontSize: 34, color: C.ink2 }}>in {time}</span>
+          <span style={{ fontSize: 34, color: C.ink2 }}>{`in ${time}`}</span>
         </div>
       </div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
