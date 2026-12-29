@@ -57,7 +57,9 @@ export function LeaderboardClient() {
     const prev = data[t];
     if (!prev || retryingMe) return;
     setRetryingMe(true);
-    const m = await api<MyRankDTO>(`/api/leaderboard/me${prev.q}`);
+    // Pin the retry to the displayed board's day (Today may have rolled over since).
+    const q = prev.board ? `?date=${prev.board.puzzle_date}` : prev.q;
+    const m = await api<MyRankDTO>(`/api/leaderboard/me${q}`);
     setRetryingMe(false);
     setData((d) => {
       const cur = d[t];
@@ -141,7 +143,8 @@ export function LeaderboardClient() {
           ) : (
             <ol className="lb-list" aria-label="Top players">
               {board.entries.map((e) => {
-                const mine = myRank !== null && e.rank === myRank;
+                // Rank alone can match another player when board and rank come from different snapshots.
+                const mine = myRank !== null && e.rank === myRank && me?.played === true && e.handle === me.handle;
                 return (
                   <li
                     key={`${e.rank}-${e.handle}`}

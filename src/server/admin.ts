@@ -51,16 +51,24 @@ export async function retireImage(imageId: string, actor: string, dbArg?: DB) {
   // the image un-retired and the whole retirement retryable. Cache/board refreshes follow.
   const { slot, effect } = await db.transaction(async (txRaw) => {
     const tx = txRaw as unknown as DB;
-    await tx.update(images).set({ status: "retired" }).where(eq(images.id, imageId));
+    // Lock order matches unscheduleDay (puzzle, then images): image status is updated last.
+    const retire = () => tx.update(images).set({ status: "retired" }).where(eq(images.id, imageId));
     const [slot] = await tx
       .select({ puzzleId: puzzleItems.puzzleId, position: puzzleItems.position, date: dailyPuzzles.puzzleDate })
       .from(puzzleItems)
       .innerJoin(dailyPuzzles, eq(dailyPuzzles.id, puzzleItems.puzzleId))
       .where(eq(puzzleItems.imageId, imageId))
       .limit(1);
-    if (!slot) return { slot, effect: "none" as const };
-    if (slot.date > utcDate() && (await unscheduleDay(slot.date, tx))) return { slot, effect: "unscheduled" as const };
+    if (!slot) {
+      await retire();
+      return { slot, effect: "none" as const };
+    }
+    if (slot.date > utcDate() && (await unscheduleDay(slot.date, tx))) {
+      await retire();
+      return { slot, effect: "unscheduled" as const };
+    }
     await voidItem(tx, slot.puzzleId, slot.position);
+    await retire();
     return { slot, effect: "voided" as const };
   });
   let boardRebuilt: boolean | null = null;
