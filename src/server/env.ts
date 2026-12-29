@@ -141,7 +141,3 @@ export function launchDate(): string | undefined {
   const v = env("LAUNCH_DATE");
   return v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined;
 }
-
-export function botIdEnabled(): boolean {
-  return env("BOTID_ENABLED") === "true";
-}
