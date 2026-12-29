@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1000" viewBox="0 0 800 1000" role="img" aria-label="Image removed">
+  <rect width="800" height="1000" fill="#1b1815"/>
+  <rect x="24" y="24" width="752" height="952" rx="18" fill="none" stroke="#3a342e" stroke-width="4" stroke-dasharray="18 14"/>
+  <g fill="none" stroke="#5a5148" stroke-width="14" stroke-linecap="round">
+    <circle cx="400" cy="400" r="92"/>
+    <path d="M232 700c18-96 86-150 168-150s150 54 168 150"/>
+    <path d="M250 250l300 500"/>
+  </g>
+  <text x="400" y="850" text-anchor="middle" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="44" font-weight="600" fill="#9a9083">Image removed</text>
+</svg>
