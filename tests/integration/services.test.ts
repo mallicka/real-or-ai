@@ -285,3 +285,18 @@ describe("moderation", () => {
     expect(r.status).toBe("resolved_removed");
   });
 });
+
+describe("takedown without image id", () => {
+  it("stores a described report and lists it for admins", async () => {
+    const { reportSchema } = await import("@/server/report");
+    const { listReports } = await import("@/server/admin");
+    expect(reportSchema.safeParse({ reason: "self", details: "short" }).success).toBe(false);
+    const input = reportSchema.parse({ reason: "self", details: "Puzzle #3, portrait 4 is me", contact_email: "me@example.com" });
+    const a = await anon();
+    expect((await createReport(input, a, db))?.id).toBeTruthy();
+    const list = await listReports("open", db);
+    expect(list[0].url).toBeNull();
+    await resolveReport(list[0].id, "retire", "admin@test", db);
+    expect((await db.select().from(schema.imageReports))[0].status).toBe("resolved_kept");
+  });
+});

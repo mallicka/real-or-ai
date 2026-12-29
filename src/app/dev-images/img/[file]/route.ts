@@ -11,9 +11,9 @@ export async function GET(_req: Request, ctx: { params: Promise<{ file: string }
   if (isVercel() || (isProduction() && !env("LOCAL_PGLITE_DIR"))) return new Response("Not found", { status: 404 });
   const { file } = await ctx.params;
   if (!/^[0-9A-Za-z]{22}\.webp$/.test(file)) return new Response("Not found", { status: 404 });
-  const dir = env("LOCAL_DEV_IMAGES_DIR") ?? path.join(process.cwd(), ".local", "dev-images", "img");
+  const dir = env("LOCAL_DEV_IMAGES_DIR") ?? path.join(/* turbopackIgnore: true */ process.cwd(), ".local", "dev-images", "img");
   try {
-    const buf = await readFile(path.join(dir, file));
+    const buf = await readFile(/* turbopackIgnore: true */ path.join(dir, file));
     return new Response(new Uint8Array(buf), {
       headers: { "Content-Type": "image/webp", "Cache-Control": "public, max-age=31536000, immutable" },
     });

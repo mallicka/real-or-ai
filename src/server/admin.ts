@@ -30,11 +30,11 @@ export async function listReports(status: "open" | "all" = "open", dbArg?: DB) {
       source: images.source,
     })
     .from(imageReports)
-    .innerJoin(images, eq(images.id, imageReports.imageId))
+    .leftJoin(images, eq(images.id, imageReports.imageId))
     .where(status === "open" ? eq(imageReports.status, "open") : undefined)
     .orderBy(desc(imageReports.createdAt))
     .limit(200);
-  return rows.map((r) => ({ ...r, url: imageUrl(r.publicId) }));
+  return rows.map((r) => ({ ...r, url: r.publicId ? imageUrl(r.publicId) : null }));
 }
 
 /**
@@ -93,15 +93,16 @@ export async function resolveReport(reportId: string, action: "keep" | "retire",
   const db = dbArg ?? (await getDb());
   const [r] = await db.select().from(imageReports).where(eq(imageReports.id, reportId)).limit(1);
   if (!r) return { ok: false as const };
-  if (action === "retire") await retireImage(r.imageId, actor, db);
+  const retire = action === "retire" && r.imageId !== null;
+  if (retire) await retireImage(r.imageId!, actor, db);
   await db
     .update(imageReports)
     .set({
-      status: action === "retire" ? "resolved_removed" : "resolved_kept",
+      status: retire ? "resolved_removed" : "resolved_kept",
       resolvedAt: new Date(),
       resolvedBy: actor,
     })
-    .where(action === "retire" ? eq(imageReports.imageId, r.imageId) : eq(imageReports.id, reportId));
+    .where(retire ? eq(imageReports.imageId, r.imageId!) : eq(imageReports.id, reportId));
   await audit(db, actor, `report_${action}`, reportId);
   return { ok: true as const };
 }

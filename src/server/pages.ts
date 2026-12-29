@@ -52,7 +52,7 @@ export async function getSharePublic(shareId: string): Promise<SharePublic | nul
 export type CreditsDay = {
   puzzle_date: string;
   puzzle_number: number;
-  items: { position: number; label: Label; url: string; credit: CreditDTO | null; voided: boolean }[];
+  items: { position: number; public_id: string; label: Label; url: string; credit: CreditDTO | null; voided: boolean }[];
 };
 
 /**
@@ -80,6 +80,7 @@ export async function getCreditsForViewer(viewer: Identity, limit = 14): Promise
       puzzle_number: p.number,
       items: p.items.map((i) => ({
         position: i.position,
+        public_id: i.publicId,
         label: i.label,
         url: itemUrl(i),
         credit: i.retired ? null : i.credit,

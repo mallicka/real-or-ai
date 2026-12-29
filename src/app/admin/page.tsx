@@ -80,11 +80,17 @@ async function AdminContent() {
         <div className="admin-table">
           {reports.map((r) => (
             <article key={r.id} className="admin-report">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={r.url} alt={`Reported image ${r.publicId}`} width={80} height={100} loading="lazy" />
+              {r.url ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={r.url} alt={`Reported image ${r.publicId}`} width={80} height={100} loading="lazy" />
+              ) : (
+                <div className="muted">No image id (takedown request)</div>
+              )}
               <div>
                 <p>
-                  <span className={`badge badge-${r.label}`}>{r.label === "real" ? "REAL PHOTO" : "AI"}</span>{" "}
+                  {r.label ? (
+                    <span className={`badge badge-${r.label}`}>{r.label === "real" ? "REAL PHOTO" : "AI"}</span>
+                  ) : null}{" "}
                   <strong>{r.reason}</strong> · <span className="muted">{r.source}</span> ·{" "}
                   <span className="muted">image {r.imageStatus}</span>
                 </p>
@@ -98,9 +104,11 @@ async function AdminContent() {
                   <button type="submit" name="action" value="keep" className="btn btn-ghost btn-sm">
                     Keep
                   </button>
-                  <button type="submit" name="action" value="retire" className="btn btn-danger btn-sm">
-                    Retire image
-                  </button>
+                  {r.imageId ? (
+                    <button type="submit" name="action" value="retire" className="btn btn-danger btn-sm">
+                      Retire image
+                    </button>
+                  ) : null}
                 </form>
               </div>
             </article>

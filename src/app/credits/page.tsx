@@ -78,8 +78,8 @@ async function CreditsList() {
                   <span className={`badge badge-${it.label}`}>{it.label === "real" ? "REAL PHOTO" : "AI"}</span>
                 </span>
                 <CreditLine label={it.label} credit={it.credit} voided={it.voided} />
-                {publicIdFromUrl(it.url) ? (
-                  <Link className="reveal-report" href={`/report?id=${publicIdFromUrl(it.url)}`}>
+                {!it.voided ? (
+                  <Link className="reveal-report" href={`/report?id=${it.public_id}`}>
                     Report
                   </Link>
                 ) : null}
@@ -90,11 +90,6 @@ async function CreditsList() {
       ))}
     </>
   );
-}
-
-/** CreditsDay has no public_id field; image URLs end in /<public_id>.webp. */
-function publicIdFromUrl(url: string): string | null {
-  return /\/([0-9A-Za-z]{22})\.webp(?:$|\?)/.exec(url)?.[1] ?? null;
 }
 
 function Unavailable() {

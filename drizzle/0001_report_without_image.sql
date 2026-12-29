@@ -1,0 +1,1 @@
+ALTER TABLE "image_reports" ALTER COLUMN "image_id" DROP NOT NULL;

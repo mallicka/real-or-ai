@@ -27,20 +27,19 @@ export function ReportForm() {
     e.preventDefault();
     setError(null);
     const id = publicId.trim();
-    if (!/^[0-9A-Za-z]{22}$/.test(id)) {
-      // The report API needs an image ID; free-text-only reports aren't supported yet.
-      setError(
-        id
-          ? "That doesn't look like an image ID. Use the Report link next to the image on your results or the Credits page."
-          : "We need the image ID to find it. Open your results or the Credits page and use the Report link next to the image.",
-      );
+    if (id && !/^[0-9A-Za-z]{22}$/.test(id)) {
+      setError("That doesn't look like an image ID. Leave it empty and describe the image below instead.");
+      return;
+    }
+    if (!id && (details.trim().length < 10 || !email.trim())) {
+      setError("Without an image ID, describe the image (puzzle number and position) and leave an email so we can follow up.");
       return;
     }
     setBusy(true);
     const r = await api<{ ok: true; id: string }>("/api/report", {
       method: "POST",
       body: {
-        public_id: id,
+        public_id: id || undefined,
         reason,
         details: details.trim() || undefined,
         contact_email: email.trim() || undefined,
@@ -108,7 +107,7 @@ export function ReportForm() {
         />
       </div>
       <div className="field">
-        <label htmlFor="contact">Email (optional)</label>
+        <label htmlFor="contact">Email{publicId.trim() ? " (optional)" : ""}</label>
         <p id="contact-hint" className="field-hint">
           Only used to reply about this report.
         </p>

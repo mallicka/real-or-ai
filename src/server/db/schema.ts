@@ -176,9 +176,8 @@ export const imageReports = pgTable(
   "image_reports",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    imageId: uuid("image_id")
-      .notNull()
-      .references(() => images.id, { onDelete: "cascade" }),
+    // Null for takedown requests that describe an image without its id.
+    imageId: uuid("image_id").references(() => images.id, { onDelete: "cascade" }),
     reason: text("reason").notNull(),
     details: text("details"),
     contactEmail: text("contact_email"),
