@@ -48,3 +48,7 @@ next-env.d.ts
 openenv.json
 set-*.sh
 *.pem
+
+# local data (PGlite, dev placeholder images, test output)
+/.local/
+/test-results/
