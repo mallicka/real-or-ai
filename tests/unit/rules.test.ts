@@ -84,6 +84,10 @@ describe("dates", () => {
     expect(graceEndMs("2026-12-29") - closesAtMs("2026-12-29")).toBe(30 * 60_000);
     expect(isValidDate("2026-02-30")).toBe(false);
     expect(isValidDate("2026-12-29")).toBe(true);
+    // Calendar-invalid month/day: must be false, not a RangeError from Date#toISOString.
+    expect(isValidDate("2026-13-01")).toBe(false);
+    expect(isValidDate("2026-00-10")).toBe(false);
+    expect(isValidDate("2026-01-32")).toBe(false);
     expect(formatDuration(72_400)).toBe("1:12");
   });
 });

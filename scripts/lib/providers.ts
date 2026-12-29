@@ -14,6 +14,81 @@ const FAL_URL = "https://fal.run/fal-ai/flux/schnell";
 const REPLICATE_URL = "https://api.replicate.com/v1/models/black-forest-labs/flux-schnell/predictions";
 const REQUEST_TIMEOUT_MS = 120_000;
 
+/**
+ * Requested output sizes, per provider API:
+ * - fal `fal-ai/flux/schnell` takes an explicit `image_size: { width, height }`, so we ask for
+ *   exactly the normalize target (1024×1280, both multiples of 16).
+ * - Replicate `black-forest-labs/flux-schnell` only takes `aspect_ratio` (enum, no "custom")
+ *   and `megapixels` ("1" | "0.25"). The largest 4:5 output is ~1 MP (896×1120), which
+ *   normalize must upscale. Prefer fal for the production pool.
+ */
+export const FAL_IMAGE_SIZE = { width: 1024, height: 1280 } as const;
+export const REPLICATE_SIZE_INPUT = { aspect_ratio: "4:5", megapixels: "1" } as const;
+/** Outputs smaller than this get upscaled by normalize; generate warns about them. */
+export const MIN_GENERATED = { width: 1024, height: 1280 } as const;
+
+/** An HTTP failure; `transient` ones (408/425/429/5xx) are retried. */
+export class ProviderHttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly retryAfterMs?: number,
+  ) {
+    super(message);
+    this.name = "ProviderHttpError";
+  }
+  get transient(): boolean {
+    return this.status === 408 || this.status === 425 || this.status === 429 || this.status >= 500;
+  }
+}
+
+/** Network failures and timeouts (fetch throws TypeError / TimeoutError / AbortError). */
+export function isTransientError(err: unknown): boolean {
+  if (err instanceof ProviderHttpError) return err.transient;
+  if (!(err instanceof Error)) return false;
+  return err instanceof TypeError || err.name === "TimeoutError" || err.name === "AbortError";
+}
+
+function retryAfterMs(res: Response): number | undefined {
+  const h = res.headers.get("retry-after");
+  if (!h) return undefined;
+  const secs = Number(h);
+  if (Number.isFinite(secs)) return Math.max(0, secs * 1000);
+  const at = Date.parse(h);
+  return Number.isNaN(at) ? undefined : Math.max(0, at - Date.now());
+}
+
+async function httpError(prefix: string, res: Response): Promise<ProviderHttpError> {
+  return new ProviderHttpError(`${prefix}: ${await failText(res)}`, res.status, retryAfterMs(res));
+}
+
+export type RetryOptions = {
+  attempts?: number;
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  onRetry?: (err: unknown, attempt: number, delayMs: number) => void;
+};
+
+/** Retries `fn` on transient failures with exponential backoff (honouring Retry-After). */
+export async function withRetry<T>(fn: () => Promise<T>, opts: RetryOptions = {}): Promise<T> {
+  const attempts = opts.attempts ?? 3;
+  const base = opts.baseDelayMs ?? 2000;
+  const max = opts.maxDelayMs ?? 30_000;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (attempt >= attempts || !isTransientError(err)) throw err;
+      const hinted = err instanceof ProviderHttpError ? err.retryAfterMs : undefined;
+      const delay = Math.min(max, hinted ?? base * 2 ** (attempt - 1) * (0.75 + Math.random() * 0.5));
+      opts.onRetry?.(err, attempt, delay);
+      await sleep(delay);
+    }
+  }
+}
+
 type Env = Record<string, string | undefined>;
 const val = (env: Env, k: string) => (env[k] ? env[k] : undefined);
 
@@ -44,14 +119,14 @@ async function generateFal(prompt: string, key: string): Promise<string> {
     headers: { Authorization: `Key ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       prompt,
-      image_size: { width: 1024, height: 1280 },
+      image_size: FAL_IMAGE_SIZE,
       num_images: 1,
       enable_safety_checker: true,
       output_format: "png",
     }),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
-  if (!res.ok) throw new Error(`fal request failed: ${await failText(res)}`);
+  if (!res.ok) throw await httpError("fal request failed", res);
   const json = (await res.json()) as { images?: { url?: string }[]; has_nsfw_concepts?: boolean[] };
   if (json.has_nsfw_concepts?.[0]) throw new Error("fal safety checker flagged the image; skipped");
   const url = json.images?.[0]?.url;
@@ -71,10 +146,10 @@ async function generateReplicate(prompt: string, token: string): Promise<string>
   const res = await fetch(REPLICATE_URL, {
     method: "POST",
     headers: { ...headers, Prefer: "wait" },
-    body: JSON.stringify({ input: { prompt, aspect_ratio: "4:5", output_format: "png", num_outputs: 1 } }),
+    body: JSON.stringify({ input: { prompt, ...REPLICATE_SIZE_INPUT, output_format: "png", num_outputs: 1 } }),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
-  if (!res.ok) throw new Error(`Replicate request failed: ${await failText(res)}`);
+  if (!res.ok) throw await httpError("Replicate request failed", res);
   let pred = (await res.json()) as ReplicatePrediction;
   const deadline = Date.now() + REQUEST_TIMEOUT_MS;
   // `Prefer: wait` usually returns a finished prediction; poll if it didn't.
@@ -82,7 +157,7 @@ async function generateReplicate(prompt: string, token: string): Promise<string>
     if (!pred.urls?.get || Date.now() > deadline) throw new Error("Replicate prediction did not finish in time");
     await new Promise((r) => setTimeout(r, 1500));
     const poll = await fetch(pred.urls.get, { headers, signal: AbortSignal.timeout(30_000) });
-    if (!poll.ok) throw new Error(`Replicate poll failed: ${await failText(poll)}`);
+    if (!poll.ok) throw await httpError("Replicate poll failed", poll);
     pred = (await poll.json()) as ReplicatePrediction;
   }
   if (pred.status !== "succeeded") throw new Error(`Replicate prediction ${pred.status}: ${pred.error ?? "unknown error"}`);
@@ -91,12 +166,20 @@ async function generateReplicate(prompt: string, token: string): Promise<string>
   return url;
 }
 
-export async function generateImage(provider: Provider, prompt: string, env: Env = process.env): Promise<Buffer> {
-  const url =
-    provider === "fal"
-      ? await generateFal(prompt, val(env, "FAL_KEY")!)
-      : await generateReplicate(prompt, val(env, "REPLICATE_API_TOKEN")!);
-  return download(url);
+export async function generateImage(
+  provider: Provider,
+  prompt: string,
+  env: Env = process.env,
+  retry: RetryOptions = {},
+): Promise<Buffer> {
+  const url = await withRetry(
+    () =>
+      provider === "fal"
+        ? generateFal(prompt, val(env, "FAL_KEY")!)
+        : generateReplicate(prompt, val(env, "REPLICATE_API_TOKEN")!),
+    retry,
+  );
+  return withRetry(() => download(url), retry);
 }
 
 export async function download(url: string): Promise<Buffer> {
@@ -106,6 +189,6 @@ export async function download(url: string): Promise<Buffer> {
   }
   if (!url.startsWith("https://")) throw new Error("refusing to download a non-https image URL");
   const res = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-  if (!res.ok) throw new Error(`image download failed: ${res.status} ${res.statusText}`);
+  if (!res.ok) throw await httpError("image download failed", res);
   return Buffer.from(await res.arrayBuffer());
 }

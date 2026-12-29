@@ -5,7 +5,10 @@
  * dev-only /dev-images route. Refuses to run on Vercel, in production, or with
  * IMAGE_CDN_BASE set.
  *
- *   LOCAL_PGLITE_DIR=.local/pglite pnpm dev:seed [--days 7] [--per-label 40]
+ *   pnpm dev:seed [--days 7] [--per-label 40]
+ *
+ * With neither LOCAL_PGLITE_DIR nor DATABASE_URL set, LOCAL_PGLITE_DIR defaults to
+ * .local/pglite (the same dir `pnpm dev:local` uses).
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -16,16 +19,25 @@ import { getDb, schema } from "../src/server/db";
 import { newPublicId, sha256Hex } from "../src/server/crypto";
 import { ensureScheduled } from "../src/server/game/scheduler";
 
+const DEFAULT_PGLITE_DIR = ".local/pglite";
+
 async function main() {
   const { values } = parseArgs({
     options: { days: { type: "string", default: "7" }, "per-label": { type: "string", default: "40" }, help: { type: "boolean" } },
   });
   if (values.help) {
-    console.log("Usage: LOCAL_PGLITE_DIR=.local/pglite pnpm dev:seed [--days 7] [--per-label 40]");
+    console.log(
+      "Usage: pnpm dev:seed [--days 7] [--per-label 40]\n" +
+        `(LOCAL_PGLITE_DIR defaults to ${DEFAULT_PGLITE_DIR} when neither it nor DATABASE_URL is set)`,
+    );
     return;
   }
   if (process.env.VERCEL || process.env.NODE_ENV === "production" || process.env.IMAGE_CDN_BASE) {
     throw new Error("dev:seed is for local development only (unset IMAGE_CDN_BASE, not on Vercel/production).");
+  }
+  if (!process.env.LOCAL_PGLITE_DIR && !process.env.DATABASE_URL) {
+    process.env.LOCAL_PGLITE_DIR = DEFAULT_PGLITE_DIR;
+    console.log(`LOCAL_PGLITE_DIR not set; using ${DEFAULT_PGLITE_DIR}`);
   }
   if (!process.env.LOCAL_PGLITE_DIR && !/localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL ?? "")) {
     throw new Error("Set LOCAL_PGLITE_DIR (recommended) or a localhost DATABASE_URL.");

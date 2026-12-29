@@ -43,11 +43,27 @@ export class FakeRedis {
     const i = this.sorted(k).findIndex(([mm]) => mm === m);
     return i < 0 ? null : i;
   }
-  async zrange(k: string, start: number, stop: number) {
+  /** Supports the forms we use: (k, 0, -1) members ascending; { rev, withScores } pairs. */
+  async zrange(k: string, start: number, stop: number, opts: { rev?: boolean; withScores?: boolean } = {}) {
     this.guard();
+    const all = opts.rev ? this.sorted(k) : this.sorted(k).reverse();
+    const slice = all.slice(start, stop < 0 ? all.length + stop + 1 : stop + 1);
     const out: (string | number)[] = [];
-    for (const [m, s] of this.sorted(k).slice(start, stop + 1)) out.push(m, s);
+    for (const [m, s] of slice) {
+      out.push(m);
+      if (opts.withScores) out.push(s);
+    }
     return out;
+  }
+  async rename(src: string, dst: string) {
+    this.guard();
+    if (!this.z.has(src) && !this.h.has(src)) throw new Error("ERR no such key");
+    await this.del(dst);
+    if (this.z.has(src)) this.z.set(dst, this.z.get(src)!);
+    if (this.h.has(src)) this.h.set(dst, this.h.get(src)!);
+    this.z.delete(src);
+    this.h.delete(src);
+    return "OK";
   }
   async hset(k: string, obj: Record<string, string>) {
     this.guard();
@@ -90,7 +106,7 @@ export class FakeRedis {
         return r;
       },
     };
-    for (const name of ["zadd", "zrem", "hset", "hdel", "expire", "del"] as const) {
+    for (const name of ["zadd", "zrem", "hset", "hdel", "expire", "del", "rename"] as const) {
       proxy[name] = (...args: unknown[]) => {
         ops.push(() => (this[name] as (...a: unknown[]) => Promise<unknown>)(...args));
         return proxy;

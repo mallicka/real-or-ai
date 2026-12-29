@@ -41,8 +41,14 @@ export function resetMemoryLimits() {
   mem.clear();
 }
 
-type Limiter = { limit: (id: string) => Promise<{ success: boolean; reset: number }> };
+type Limiter = { limit: (id: string) => Promise<{ success: boolean; reset: number; reason?: string }> };
 const limiters = new Map<string, Limiter>();
+
+/** Tests inject a limiter (e.g. one that times out). */
+export function setLimiterForTests(name: keyof typeof RULES, l: Limiter | undefined) {
+  if (l) limiters.set(name, l);
+  else limiters.delete(name);
+}
 
 /** Upstash sliding window when Redis is configured, else the in-memory limiter. */
 export async function rateLimit(name: keyof typeof RULES, id: string | null | undefined): Promise<LimitResult> {
@@ -63,6 +69,8 @@ export async function rateLimit(name: keyof typeof RULES, id: string | null | un
       limiters.set(name, l);
     }
     const r = await l.limit(id);
+    // On timeout Upstash allows the request (success: true); use the local limiter instead.
+    if (r.reason === "timeout") return undefined;
     return { ok: r.success, retryAfterSec: r.success ? 0 : Math.max(1, Math.ceil((r.reset - Date.now()) / 1000)) };
   });
   return viaRedis ?? memoryLimit(key, rule);

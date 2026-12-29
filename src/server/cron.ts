@@ -45,23 +45,24 @@ export async function runDailyCron(now = Date.now(), dbArg?: DB): Promise<CronRe
           select id from daily_puzzles where puzzle_date < ${today}))`);
   }
 
-  // Expire in-progress plays whose grace window has passed.
-  let expired = 0;
-  if (now >= graceEndMs(yesterday)) {
-    const res = await db.execute(sql`
-      update plays set status = 'expired'
-      where status = 'in_progress' and puzzle_id in (
-        select id from daily_puzzles where puzzle_date <= ${yesterday})
-      returning id`);
-    expired = rowsOf(res).length;
-  }
+  // Expire in-progress plays whose grace window has passed (yesterday's only once its
+  // grace has ended; older days always).
+  const lastClosed = now >= graceEndMs(yesterday) ? yesterday : addDays(yesterday, -1);
+  const res = await db.execute(sql`
+    update plays set status = 'expired'
+    where status = 'in_progress' and puzzle_id in (
+      select id from daily_puzzles where puzzle_date <= ${lastClosed})
+    returning id`);
+  const expired = rowsOf(res).length;
 
   // Privacy: hashed IP/UA metadata is kept for 30 days only.
   await db.execute(sql`
     update plays set ip_hash = null, ua_hash = null
     where ip_hash is not null and started_at < now() - interval '30 days'`);
 
-  const rebuilt = await rebuildBoard(yesterday, db);
+  const board = await rebuildBoard(yesterday, db);
+  const rebuilt = board.count;
+  if (board.published === false) alerts.push(`leaderboard rebuild for ${yesterday} failed to publish to Redis`);
   const pool = await poolDaysRemaining(db);
   if (pool.days < 10) alerts.push(`approved pool covers only ${pool.days} more days (real=${pool.real}, ai=${pool.ai})`);
 

@@ -28,7 +28,7 @@ import {
 import { shareText } from "./share";
 import { computeStreaks } from "./streaks";
 
-const { plays, playAnswers, dailyPuzzles, anonPlayers, profiles } = schema;
+const { plays, playAnswers, dailyPuzzles, anonPlayers, profiles, puzzleItems } = schema;
 
 export type Identity = { userId: string | null; anonId: string | null };
 export type RequestMeta = { ipHash?: string | null; uaHash?: string | null };
@@ -76,10 +76,15 @@ function inProgressDto(p: Puzzle, play: PlayRow, guesses: GuessDTO[]): InProgres
 // ---------------------------------------------------------------------------
 // Lookups
 // ---------------------------------------------------------------------------
+/**
+ * Plays this identity may read or write: the account's own plays, plus anonymous
+ * (account-less) plays made on this device. A device play bound to an account is only
+ * visible to that account.
+ */
 function identityWhere(ident: Identity): SQL | undefined {
   const parts: SQL[] = [];
   if (ident.userId) parts.push(eq(plays.userId, ident.userId));
-  if (ident.anonId) parts.push(eq(plays.anonId, ident.anonId));
+  if (ident.anonId) parts.push(and(eq(plays.anonId, ident.anonId), isNull(plays.userId))!);
   if (!parts.length) return undefined;
   return parts.length === 1 ? parts[0] : or(...parts);
 }
@@ -273,7 +278,22 @@ export async function startPlay(
     }
     // Lost a race (double tap / two tabs): use the winner's row.
     play ??= await findPlay(db, p.id, ident);
-    if (!play) throw new GameError("start_failed", 500);
+    if (!play) {
+      // One play per device: this device already played today under another account.
+      const [other] = await db
+        .select({ id: plays.id })
+        .from(plays)
+        .where(and(eq(plays.puzzleId, p.id), eq(plays.anonId, ident.anonId)))
+        .limit(1);
+      if (other) {
+        throw new GameError(
+          "already_played",
+          409,
+          "Today's puzzle was already played on this device with another account. Sign in to that account to see the result.",
+        );
+      }
+      throw new GameError("start_failed", 500);
+    }
   }
   if (play.status === "submitted") return buildResult(db, p, play, ident, now);
   if (play.status === "expired") throw new GameError("puzzle_closed", 410);
@@ -283,8 +303,10 @@ export async function startPlay(
 // ---------------------------------------------------------------------------
 // Guess: locked server-side, in order, immutable, idempotent on exact retry
 // ---------------------------------------------------------------------------
+/** Account-bound plays belong to the account only; anonymous plays to their device. */
 function owns(play: PlayRow, ident: Identity): boolean {
-  return Boolean((ident.userId && play.userId === ident.userId) || (ident.anonId && play.anonId === ident.anonId));
+  if (play.userId) return play.userId === ident.userId;
+  return Boolean(ident.anonId && play.anonId === ident.anonId);
 }
 
 export async function submitGuess(
@@ -354,10 +376,18 @@ export async function submitGuess(
       return { kind: "accepted", play: upd };
     }
     // 10th guess: finalize atomically in the same transaction.
+    // Share-lock the puzzle so this serializes with voidItem (which takes a stronger lock),
+    // then read the current void flags rather than the possibly stale cached puzzle.
+    await tx.select({ id: dailyPuzzles.id }).from(dailyPuzzles).where(eq(dailyPuzzles.id, p.id)).for("share");
+    const voidedRows = await tx
+      .select({ position: puzzleItems.position })
+      .from(puzzleItems)
+      .where(and(eq(puzzleItems.puzzleId, p.id), eq(puzzleItems.voided, true)));
+    const voided = new Set(voidedRows.map((v) => v.position));
     const answers = await tx.select().from(playAnswers).where(eq(playAnswers.playId, play.id));
     const scored = answers.map((a) => ({
       correct: a.correct,
-      voided: p.items[a.position]?.voided ?? false,
+      voided: voided.has(a.position),
       msTaken: a.msTaken,
     }));
     const flags = [...new Set([...play.flags, ...finalizeFlags(scored, now, p.date)])];

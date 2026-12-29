@@ -29,7 +29,7 @@ browser ─HTML (static shell)─▶ Next.js 16.5 App Router pages (Cache Compon
    │─IMG─▶ IMAGE_CDN_BASE/img/<public_id>.webp (Cloudflare R2 custom domain)
 route handlers ─▶ src/server/** service layer ─▶ Postgres (Neon; source of truth)
                                               └▶ Upstash Redis (optional: board ZSET, rate limits)
-Vercel Cron (daily 00:05 UTC) ─▶ /api/cron/daily
+Vercel Cron (daily 01:00 UTC) ─▶ /api/cron/daily
 ```
 
 - **Runtime:** Next.js 16.5.3, React 19.3, Node runtime, `cacheComponents: true` (and `partialPrefetching`) in `next.config.ts`.
@@ -121,7 +121,7 @@ Caveats:
 - **`ensureScheduled(n, from)`** schedules `from … from+n` and stops at the first insufficient pool.
 - **`unscheduleDay(date)`** works only for future dates with no plays. It deletes the puzzle (items cascade) and returns its images to `approved`.
 - **Lazy fallback:** `getTodayPuzzle()` (used by `/api/puzzle/today`, `/api/play/current` and `/api/play/start`) calls `scheduleDay(today)` if no puzzle exists. Correctness never depends on the cron. If the pool is empty the API answers `{status:"unavailable", reason:"no_puzzle"}`.
-- **Cron:** `vercel.json` schedules `GET /api/cron/daily` at `5 0 * * *`. On Hobby it fires once a day, somewhere within that hour. The handler requires `Authorization: Bearer $CRON_SECRET` (constant-time compare) and fails closed (401) when the secret is unset. `runDailyCron` steps, each idempotent:
+- **Cron:** `vercel.json` schedules `GET /api/cron/daily` at `0 1 * * *`. On Hobby it fires once a day, somewhere within that hour. The handler requires `Authorization: Bearer $CRON_SECRET` (constant-time compare) and fails closed (401) when the secret is unset. `runDailyCron` steps, each idempotent:
   1. `ensureScheduled(SCHEDULE_AHEAD_DAYS (default 7, max 60))` from today. Alerts on an insufficient pool.
   2. Marks today `live` (sets `published_at` once). Archives earlier `scheduled`/`live` puzzles and moves their images to `used`.
   3. Once 00:30 UTC has passed, expires `in_progress` plays for puzzles dated yesterday or earlier.
@@ -136,7 +136,7 @@ Caveats:
 |---|---|
 | Before D | Puzzle D usually pre-scheduled by cron (up to `SCHEDULE_AHEAD_DAYS` ahead) or by `images:ingest --days` |
 | D 00:00 | `getTodayPuzzle` starts serving D. If D isn't scheduled yet, the first request schedules it lazily. Starts now create plays for D. |
-| D 00:05–00:59 | Cron: D marked `live`, D−1 archived, D−1 board rebuilt, D−1 in-progress plays expired (once D 00:30 has passed; otherwise on the next run) |
+| D 01:00–01:59 | Cron: D marked `live`, D−1 archived, D−1 board rebuilt, D−1 in-progress plays expired (once D 00:30 has passed; otherwise on the next run) |
 | D+1 00:00 | D's leaderboard window closes. Finishing D's play after this point sets `late` (not ranked). |
 | D+1 00:30 | Grace ends. Guesses for D return 410 and the play becomes `expired`. `GET /api/leaderboard?date=D` reports `final: true` with a long CDN cache. |
 | D+1 onward | Credits for D become public. Redis serves D's board for 2 more days, then Postgres. Redis keys expire after 8 days. |

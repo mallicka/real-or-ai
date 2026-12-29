@@ -4,7 +4,7 @@ import { newPublicId, sha256Hex } from "@/server/crypto";
 import { writeFileAtomic } from "./cli";
 import type { ManifestEntry } from "./manifest";
 import { normalizeImage, normalizeParamsKey, SourceTooSmallError, type NormalizeOptions } from "./normalize";
-import { normalizedPath, planNormalize, type State } from "./state";
+import { normalizedPath, planNormalize, wasUploaded, type State } from "./state";
 
 /** Per-entry normalize options. Deliberately label-independent: both classes are identical. */
 export function normalizeOptionsFor(entry: ManifestEntry, quality: number): NormalizeOptions {
@@ -39,14 +39,27 @@ export async function normalizeAll(
   const newId = opts.newId ?? newPublicId;
   const summary: NormalizeSummary = { encoded: 0, skipped: 0, rejected: [] };
 
+  /**
+   * A rejected entry must not keep an earlier successful record: otherwise a replaced
+   * (missing/corrupt/too small) source would keep publishing the old image under the new
+   * entry's label and credits. Unuploaded outputs are deleted too.
+   */
+  const reject = async (file: string, reason: string) => {
+    summary.rejected.push({ file, reason });
+    log(`warn: ${file}: ${reason}, skipped`);
+    const prev = state.normalized[file];
+    if (!prev) return;
+    delete state.normalized[file];
+    if (!wasUploaded(state, prev.public_id)) await fs.rm(normalizedPath(dir, prev.public_id), { force: true });
+  };
+
   for (const entry of entries) {
     const src = path.join(dir, entry.file);
     let input: Buffer;
     try {
       input = await fs.readFile(src);
     } catch {
-      summary.rejected.push({ file: entry.file, reason: "source file not found" });
-      log(`warn: ${entry.file}: source file not found, skipped`);
+      await reject(entry.file, "source file not found");
       continue;
     }
     const nopts = normalizeOptionsFor(entry, opts.quality);
@@ -59,7 +72,7 @@ export async function normalizeAll(
       sourceSha256,
       params,
       outputSha256,
-      uploaded: prev ? Boolean(state.uploaded[prev.public_id]) : false,
+      uploaded: prev ? wasUploaded(state, prev.public_id) : false,
       newId,
     });
     if (plan.action === "skip") {
@@ -72,12 +85,11 @@ export async function normalizeAll(
       out = await normalizeImage(input, nopts);
     } catch (err) {
       const reason = err instanceof SourceTooSmallError ? err.message : `could not process: ${(err as Error).message}`;
-      summary.rejected.push({ file: entry.file, reason });
-      log(`warn: ${entry.file}: ${reason}, skipped`);
+      await reject(entry.file, reason);
       continue;
     }
     await writeFileAtomic(normalizedPath(dir, plan.publicId), out);
-    if (prev && prev.public_id !== plan.publicId && !state.uploaded[prev.public_id]) {
+    if (prev && prev.public_id !== plan.publicId && !wasUploaded(state, prev.public_id)) {
       await fs.rm(normalizedPath(dir, prev.public_id), { force: true });
     }
     state.normalized[entry.file] = {

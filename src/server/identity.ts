@@ -61,8 +61,13 @@ export async function requestMeta() {
   return { ip, ipHash: hashIp(ip, utcDate()), uaHash: hashUa(h.get("user-agent")) };
 }
 
-/** The signed-in admin (ADMIN_EMAILS), or null. */
+/** Admin = a verified email on the ADMIN_EMAILS allowlist. */
+export function isAdminUser(user: SessionUser | null | undefined): boolean {
+  return Boolean(user && user.emailVerified && isAdminEmail(user.email));
+}
+
+/** The signed-in admin (ADMIN_EMAILS, verified email), or null. */
 export async function getAdmin(): Promise<SessionUser | null> {
   const user = await getSessionUser();
-  return user && isAdminEmail(user.email) ? user : null;
+  return isAdminUser(user) ? user : null;
 }

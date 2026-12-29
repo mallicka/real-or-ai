@@ -1,7 +1,9 @@
 import { signOutServer } from "@/server/auth";
-import { json } from "@/server/http";
+import { error, json } from "@/server/http";
 
 export async function POST() {
-  await signOutServer();
+  if (!(await signOutServer())) {
+    return error("sign_out_failed", 502, "We couldn't confirm the sign-out with the auth service. Try again.");
+  }
   return json({ ok: true });
 }

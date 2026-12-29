@@ -65,7 +65,10 @@ export async function deleteAccountData(userId: string, dbArg?: DB): Promise<{ p
   const r = await db.transaction(async (tx) => {
     const anons = await tx.select({ id: anonPlayers.id }).from(anonPlayers).where(eq(anonPlayers.claimedByUserId, userId));
     const anonIds = anons.map((a) => a.id);
-    const where = anonIds.length ? or(eq(plays.userId, userId), inArray(plays.anonId, anonIds)) : eq(plays.userId, userId);
+    // Device plays only when they are not bound to another account (shared devices).
+    const where = anonIds.length
+      ? or(eq(plays.userId, userId), and(inArray(plays.anonId, anonIds), isNull(plays.userId)))
+      : eq(plays.userId, userId);
     const doomed = await tx
       .select({ id: plays.id, date: dailyPuzzles.puzzleDate })
       .from(plays)

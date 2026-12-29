@@ -12,7 +12,8 @@ Usage: pnpm images:normalize [--dir <path>] [--quality 82]
   --quality N      WebP quality used for BOTH labels (default ${DEFAULT_QUALITY})
 
 Output: <dir>/normalized/img/<public_id>.webp, ids tracked in <dir>/.state.json.
-Idempotent: unchanged inputs keep their id and are not re-encoded.`;
+Idempotent: unchanged inputs keep their id and are not re-encoded. Rejected entries lose any
+earlier normalized record, and the command exits non-zero.`;
 
 async function main() {
   const args = parseCli(process.argv.slice(2), { ...DIR_OPTION, quality: { type: "string", short: "q" } }, HELP);
@@ -31,6 +32,11 @@ async function main() {
   console.log(
     `Done: ${summary.encoded} encoded, ${summary.skipped} unchanged, ${summary.rejected.length} rejected.`,
   );
+  if (summary.rejected.length) {
+    throw new CliError(
+      `${summary.rejected.length} entr(ies) rejected (see warnings); fix or remove them from manifest.json`,
+    );
+  }
 }
 
 runMain(main);

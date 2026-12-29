@@ -74,7 +74,8 @@ export async function claimDevice(): Promise<{ merged_plays: number; conflicts: 
   return res.ok ? res.json() : null;
 }
 
-export async function signOut(mode: AuthMode): Promise<void> {
+/** Signs out; resolves false when the server could not confirm the sign-out. */
+export async function signOut(mode: AuthMode): Promise<boolean> {
   if (mode === "neon") {
     try {
       const c = await neonClient();
@@ -83,5 +84,6 @@ export async function signOut(mode: AuthMode): Promise<void> {
       // fall through to server-side sign-out
     }
   }
-  await fetch("/api/me/sign-out", { method: "POST" }).catch(() => undefined);
+  const res = await fetch("/api/me/sign-out", { method: "POST" }).catch(() => null);
+  return Boolean(res?.ok);
 }

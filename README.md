@@ -15,7 +15,7 @@ Docs: [`docs/PRD.md`](docs/PRD.md) · [`docs/SPEC.md`](docs/SPEC.md) · [`docs/I
 
 ```bash
 pnpm install
-rm -rf .local && LOCAL_PGLITE_DIR=.local/pglite pnpm dev:seed   # synthetic placeholder images + a few days scheduled
+rm -rf .local && pnpm dev:seed                                  # synthetic placeholder images + a few days scheduled
 pnpm dev:local                                                  # LOCAL_PGLITE_DIR=.local/pglite DEV_AUTH=true next dev
 ```
 
@@ -41,9 +41,9 @@ pnpm dev
 | `pnpm db:generate` | Generate a new SQL migration from `src/server/db/schema.ts` |
 | `pnpm db:migrate` | Apply migrations (`DATABASE_URL_UNPOOLED` → `DATABASE_URL`, or `LOCAL_PGLITE_DIR`) |
 | `pnpm dev:seed` | DEV ONLY: synthetic placeholder images (abstract shapes) + schedule days |
-| `pnpm images:generate --count N` | Generate AI portraits with FLUX.1 [schnell] (fal `FAL_KEY` or Replicate `REPLICATE_API_TOKEN`) |
+| `pnpm images:generate --count N [--approve]` | Generate AI portraits with FLUX.1 [schnell] (fal `FAL_KEY`, preferred, or Replicate `REPLICATE_API_TOKEN`) |
 | `pnpm images:normalize` | 4:5 focal crop → 1024×1280 sRGB WebP, metadata stripped, random public id (idempotent) |
-| `pnpm images:upload [--via cf]` | Upload to R2 (S3 API or the `cf` CLI) |
+| `pnpm images:upload [--via cf] [--shuffle] [--force]` | Upload to R2 (S3 API or the `cf` CLI) |
 | `pnpm images:ingest [--days N]` | Insert approved images into Postgres and schedule days ahead |
 
 The image pipeline works in a **private content directory outside the repo** (`--dir` or `CONTENT_DIR`, default `../real-or-ai-assets`) that holds `manifest.json`, raw files, normalized output and a state file. Never commit manifests, labels or seeds: this repo is public. See [`docs/IMAGE-SOURCING.md`](docs/IMAGE-SOURCING.md).
@@ -59,7 +59,7 @@ The image pipeline works in a **private content directory outside the repo** (`-
 
 Nothing here is automated. These are owner steps.
 
-1. **Vercel project** from this repo (framework: Next.js). The cron in `vercel.json` runs `/api/cron/daily` once a day at 00:05 UTC (Hobby-compatible). Correctness doesn't depend on it, because today's puzzle is scheduled lazily if missing.
+1. **Vercel project** from this repo (framework: Next.js). The cron in `vercel.json` runs `/api/cron/daily` once a day at 01:00 UTC, after the 00:30 grace window (Hobby-compatible). Correctness doesn't depend on it, because today's puzzle is scheduled lazily if missing.
 2. **Neon Postgres** (Vercel Marketplace). It provides `DATABASE_URL` (+ `DATABASE_URL_UNPOOLED`). Run `pnpm db:migrate` against it before the first deploy and after schema changes.
 3. **Neon Auth** (email OTP):
    - In the Neon Console open **Auth / Better Auth** → **Enable Auth** on the branch production uses, then copy the Auth URL into `NEON_AUTH_BASE_URL`. Generate `NEON_AUTH_COOKIE_SECRET` with `openssl rand -base64 32`.

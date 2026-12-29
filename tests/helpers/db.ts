@@ -1,6 +1,6 @@
 import { createPgliteDb, setDbForTests, type DB } from "@/server/db";
 import { invalidatePuzzleCache } from "@/server/game/puzzle";
-import { clearAggregateCache } from "@/server/leaderboard/store";
+import { clearAggregateCache, resetBoardRepairs } from "@/server/leaderboard/store";
 import { setRedisForTests } from "@/server/redis";
 import { resetMemoryLimits } from "@/server/ratelimit";
 
@@ -11,6 +11,7 @@ export async function freshDb(): Promise<DB> {
   setRedisForTests(null);
   invalidatePuzzleCache();
   clearAggregateCache();
+  resetBoardRepairs();
   resetMemoryLimits();
   return db;
 }

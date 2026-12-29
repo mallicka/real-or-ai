@@ -71,6 +71,9 @@ export async function retireImage(imageId: string, actor: string, dbArg?: DB) {
 
 async function voidItem(db: DB, puzzleId: string, position: number) {
   await db.transaction(async (tx) => {
+    // Conflicts with the share lock a finalizing submission takes on the puzzle: a
+    // submission committed first is recomputed below; one committing later reads voided=true.
+    await tx.select({ id: dailyPuzzles.id }).from(dailyPuzzles).where(eq(dailyPuzzles.id, puzzleId)).for("no key update");
     await tx
       .update(puzzleItems)
       .set({ voided: true })

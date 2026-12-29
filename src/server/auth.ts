@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { authMode, ConfigError, env, isProduction } from "./env";
 import { hmac, safeEqual, sha256Hex } from "./crypto";
 
-export type SessionUser = { id: string; email: string | null; name: string | null };
+export type SessionUser = { id: string; email: string | null; emailVerified: boolean; name: string | null };
 
 /** Neon Auth's session cookie. Without it we never call Neon. */
 export const NEON_SESSION_COOKIE = "__Secure-neon-auth.session_token";
@@ -57,7 +57,8 @@ export function verifyDevSession(v: string | undefined): SessionUser | null {
   if (!body || !sig || !safeEqual(sig, hmac(devKey(), body).toString("base64url"))) return null;
   try {
     const p = JSON.parse(Buffer.from(body, "base64url").toString()) as { uid: string; email: string };
-    return { id: p.uid, email: p.email, name: null };
+    // Dev sessions are only minted after the (fake) OTP check, like Neon's email OTP.
+    return { id: p.uid, email: p.email, emailVerified: true, name: null };
   } catch {
     return null;
   }
@@ -74,28 +75,49 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     const auth = await getNeonAuth();
     if (!auth) return null;
     const { data } = await auth.getSession();
-    const u = data?.user as { id: string; email?: string | null; name?: string | null } | undefined;
-    return u ? { id: u.id, email: u.email ?? null, name: u.name ?? null } : null;
+    const u = data?.user as
+      | { id: string; email?: string | null; emailVerified?: boolean | null; name?: string | null }
+      | undefined;
+    return u ? { id: u.id, email: u.email ?? null, emailVerified: u.emailVerified === true, name: u.name ?? null } : null;
   } catch (err) {
     console.warn("[auth] getSession failed:", err instanceof Error ? err.message : err);
     return null;
   }
 }
 
-/** Signs out server-side (Neon or dev). */
-export async function signOutServer(): Promise<void> {
+/** Neon Auth cookies that carry (or cache) the session in this browser. */
+const NEON_LOCAL_COOKIES = [
+  NEON_SESSION_COOKIE,
+  "__Secure-neon-auth.local.session_data",
+  "__Secure-neon-auth.session_challenge",
+];
+
+/**
+ * Signs out server-side (Neon or dev). Returns false when Neon did not confirm the
+ * sign-out; the local session cookies are cleared either way so this browser is signed out.
+ */
+export async function signOutServer(): Promise<boolean> {
   const jar = await cookies();
   if (authMode() === "dev") {
     jar.delete(DEV_SESSION_COOKIE);
-    return;
+    return true;
   }
   const auth = await getNeonAuth();
-  if (!auth) return;
+  if (!auth) return true;
+  let ok = true;
   try {
-    await auth.signOut();
+    const r = (await auth.signOut()) as { error?: unknown } | undefined;
+    if (r?.error) {
+      ok = false;
+      const e = r.error as { message?: unknown };
+      console.warn("[auth] signOut failed:", typeof e?.message === "string" ? e.message : r.error);
+    }
   } catch (err) {
+    ok = false;
     console.warn("[auth] signOut failed:", err instanceof Error ? err.message : err);
   }
+  if (!ok) for (const name of NEON_LOCAL_COOKIES) if (jar.has(name)) jar.delete(name);
+  return ok;
 }
 
 /**

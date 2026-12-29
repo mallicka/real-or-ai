@@ -1,3 +1,4 @@
+import { ContactSheet } from "@/components/ContactSheet";
 import { GameIsland } from "@/components/game/GameIsland";
 
 function Intro() {
@@ -29,5 +30,5 @@ function Intro() {
 }
 
 export default function Home() {
-  return <GameIsland intro={<Intro />} />;
+  return <GameIsland intro={<Intro />} aside={<ContactSheet />} />;
 }

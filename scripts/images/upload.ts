@@ -3,20 +3,25 @@ import { promises as fs } from "node:fs";
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { CliError, DIR_OPTION, exists, parseCli, resolveContentDir, runMain } from "../lib/cli";
 import { loadManifest } from "../lib/manifest";
-import { loadState, normalizedPath, saveState } from "../lib/state";
+import { loadState, normalizedPath, recordUpload, saveState, type UploadDestination } from "../lib/state";
+import { planUploads } from "../lib/upload-plan";
 
 const HELP = `Upload normalized WebPs to the public R2 bucket as img/<public_id>.webp.
 
-Usage: pnpm images:upload [--dir <path>] [--via s3|cf] [--all] [--dry-run]
+Usage: pnpm images:upload [--dir <path>] [--via s3|cf] [--all] [--shuffle] [--force] [--dry-run]
 
   --dir <path>     content dir (default: $CONTENT_DIR or ../real-or-ai-assets)
   --via s3         (default) S3 API: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET
   --via cf         run \`cf r2 objects put\` per file (needs R2_BUCKET and a logged-in cf CLI). This path sets no
                    Cache-Control; prefer the S3 path so every image gets identical headers.
   --all            upload every normalized image, not only "approved": true entries
+  --shuffle        upload in random order (so Last-Modified times don't cluster by label or manifest order)
+  --force          re-upload files already recorded as uploaded to this bucket (combine with --shuffle to
+                   re-spread Last-Modified times of an earlier ordered upload)
   --dry-run        print what would be uploaded; no network, no state changes
 
-Already-uploaded ids (recorded in <dir>/.state.json) are skipped.`;
+Ids already uploaded to R2_BUCKET (R2_ACCOUNT_ID for s3) with the same bytes, as recorded in
+<dir>/.state.json, are skipped. Records from older versions without a bucket count as the current bucket.`;
 
 const CACHE_CONTROL = "public, max-age=31536000, immutable";
 const CONTENT_TYPE = "image/webp";
@@ -44,7 +49,14 @@ function runCf(args: string[]): Promise<void> {
 async function main() {
   const args = parseCli(
     process.argv.slice(2),
-    { ...DIR_OPTION, via: { type: "string" }, all: { type: "boolean" }, "dry-run": { type: "boolean" } },
+    {
+      ...DIR_OPTION,
+      via: { type: "string" },
+      all: { type: "boolean" },
+      shuffle: { type: "boolean" },
+      force: { type: "boolean" },
+      "dry-run": { type: "boolean" },
+    },
     HELP,
   );
   const via = args.via ?? "s3";
@@ -54,24 +66,34 @@ async function main() {
   const entries = await loadManifest(dir);
   const state = await loadState(dir);
 
-  const todo: { id: string; file: string }[] = [];
-  let notNormalized = 0;
-  let already = 0;
-  for (const e of entries) {
-    if (!args.all && e.approved !== true) continue;
-    const rec = state.normalized[e.file];
-    if (!rec || !(await exists(normalizedPath(dir, rec.public_id)))) {
-      notNormalized++;
-      continue;
-    }
-    if (state.uploaded[rec.public_id]) {
-      already++;
-      continue;
-    }
-    todo.push({ id: rec.public_id, file: normalizedPath(dir, rec.public_id) });
+  // Upload state is per destination: a different bucket/account means nothing is uploaded there yet.
+  const bucket = process.env.R2_BUCKET || undefined;
+  if (!bucket && !dryRun) throw new CliError("missing environment variable(s): R2_BUCKET");
+  const dest: UploadDestination | undefined = bucket
+    ? { bucket, account: via === "s3" ? process.env.R2_ACCOUNT_ID || undefined : undefined }
+    : undefined;
+  if (!dest && dryRun) console.warn("warn: R2_BUCKET is not set; dry run treats uploads to any bucket as done");
+
+  const normalizedIds = new Set<string>();
+  for (const rec of Object.values(state.normalized)) {
+    if (await exists(normalizedPath(dir, rec.public_id))) normalizedIds.add(rec.public_id);
   }
+  const { todo, notNormalized, already } = planUploads({
+    entries,
+    state,
+    dest,
+    all: Boolean(args.all),
+    force: Boolean(args.force),
+    shuffle: Boolean(args.shuffle),
+    isNormalized: (id) => normalizedIds.has(id),
+    pathOf: (id) => normalizedPath(dir, id),
+  });
   if (notNormalized) console.warn(`warn: ${notNormalized} selected entr(ies) not normalized yet; run images:normalize`);
-  console.log(`${todo.length} to upload, ${already} already uploaded (via ${via}${dryRun ? ", dry run" : ""})`);
+  console.log(
+    `${todo.length} to upload, ${already} already uploaded ` +
+      `(via ${via}${bucket ? ` to ${bucket}` : ""}${args.force ? ", forced" : ""}${args.shuffle ? ", shuffled" : ""}` +
+      `${dryRun ? ", dry run" : ""})`,
+  );
   if (dryRun) {
     for (const t of todo) console.log(`would upload img/${t.id}.webp`);
     return;
@@ -79,6 +101,7 @@ async function main() {
   if (!todo.length) return;
 
   let put: (key: string, file: string) => Promise<void>;
+  let target: UploadDestination;
   if (via === "s3") {
     const e = requireEnv(["R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"]);
     const s3 = new S3Client({
@@ -88,6 +111,7 @@ async function main() {
       requestChecksumCalculation: "WHEN_REQUIRED",
       responseChecksumValidation: "WHEN_REQUIRED",
     });
+    target = { bucket: e.R2_BUCKET, account: e.R2_ACCOUNT_ID };
     put = async (key, file) => {
       // Identical headers for both labels and no custom metadata (anti-leak, §7).
       await s3.send(
@@ -102,6 +126,7 @@ async function main() {
     };
   } else {
     const e = requireEnv(["R2_BUCKET"]);
+    target = { bucket: e.R2_BUCKET };
     put = (key, file) =>
       runCf(["r2", "objects", "put", key, "--bucket-name", e.R2_BUCKET, "--content-type", CONTENT_TYPE, "--file", file]);
   }
@@ -112,7 +137,7 @@ async function main() {
     const key = `img/${t.id}.webp`;
     try {
       await put(key, t.file);
-      state.uploaded[t.id] = { at: new Date().toISOString(), via };
+      recordUpload(state, t.id, target, { via, outputSha256: t.outputSha256 });
       await saveState(dir, state);
       ok++;
       console.log(`uploaded ${key}`);

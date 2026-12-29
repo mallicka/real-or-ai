@@ -51,7 +51,8 @@ function fromInProgress(p: InProgressDTO): PlayState {
   };
 }
 
-export function GameIsland({ intro }: { intro: ReactNode }) {
+/** `aside` is decorative, shown beside the intro on wide screens only (hidden from AT). */
+export function GameIsland({ intro, aside }: { intro: ReactNode; aside?: ReactNode }) {
   const [state, setState] = useState<State>({ k: "loading" });
   const [busy, setBusy] = useState<Label | null>(null);
   const [starting, setStarting] = useState(false);
@@ -177,6 +178,11 @@ export function GameIsland({ intro }: { intro: ReactNode }) {
               </p>
             ) : null}
           </div>
+          {aside ? (
+            <div className="home-aside" aria-hidden="true">
+              {aside}
+            </div>
+          ) : null}
         </div>
       ) : null}
       {state.k === "playing" ? (

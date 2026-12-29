@@ -5,7 +5,7 @@ import { getDb, schema } from "./db";
 import { databaseConfigured } from "./env";
 import { hasCompleted, handleFor, type Identity } from "./game/play";
 import { itemUrl, loadPuzzle } from "./game/puzzle";
-import { utcDate } from "./game/rules";
+import { graceEndMs, utcDate } from "./game/rules";
 
 const { plays, dailyPuzzles, playAnswers, puzzleItems } = schema;
 
@@ -56,8 +56,8 @@ export type CreditsDay = {
 };
 
 /**
- * Credits for puzzles whose day has ended, plus today's only if this viewer completed it.
- * Never exposes today's labels to anyone else.
+ * Credits for puzzles whose grace window has ended, plus today's (and yesterday's, during
+ * the grace window) only if this viewer completed it. Never exposes open labels to anyone else.
  */
 export async function getCreditsForViewer(viewer: Identity, limit = 14): Promise<CreditsDay[]> {
   if (!databaseConfigured()) return [];
@@ -69,8 +69,13 @@ export async function getCreditsForViewer(viewer: Identity, limit = 14): Promise
     .where(lt(dailyPuzzles.puzzleDate, today))
     .orderBy(desc(dailyPuzzles.puzzleDate))
     .limit(limit);
-  const dates = past.map((p) => p.date);
-  if (await hasCompleted(viewer, today, db)) dates.unshift(today);
+  // Yesterday's guesses are accepted until its grace window ends: until then it is gated
+  // like today (only viewers who completed it).
+  const now = Date.now();
+  const dates: string[] = [];
+  for (const d of [today, ...past.map((p) => p.date)]) {
+    if (now >= graceEndMs(d) || (await hasCompleted(viewer, d, db))) dates.push(d);
+  }
   const out: CreditsDay[] = [];
   for (const d of dates) {
     const p = await loadPuzzle(d, db);

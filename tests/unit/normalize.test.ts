@@ -225,7 +225,7 @@ describe("normalizeAll (idempotent state)", () => {
     expect(s4.encoded).toBe(2);
     expect(state2.normalized["raw/a.jpg"].public_id).toBe(ids["raw/a.jpg"]);
     // ... but an uploaded id is never overwritten.
-    state2.uploaded[ids["raw/a.jpg"]] = { at: "", via: "s3" };
+    state2.uploaded[ids["raw/a.jpg"]] = [{ at: "", via: "s3" }];
     await normalizeAll(dir, entries, state2, { quality: 82 });
     expect(state2.normalized["raw/a.jpg"].public_id).not.toBe(ids["raw/a.jpg"]);
     expect(state2.normalized["raw/b.png"].public_id).toBe(ids["raw/b.png"]);

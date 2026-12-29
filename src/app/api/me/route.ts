@@ -2,9 +2,9 @@ import { connection } from "next/server";
 import type { MeDTO } from "@/lib/api-types";
 import { anonHandle, deleteAccountData, ensureProfile } from "@/server/account";
 import { signOutServer, tryDeleteAuthUser } from "@/server/auth";
-import { authMode, databaseConfigured, isAdminEmail } from "@/server/env";
+import { authMode, databaseConfigured } from "@/server/env";
 import { error, handleError, json, readJson } from "@/server/http";
-import { clearAnonCookie, getIdentity } from "@/server/identity";
+import { clearAnonCookie, getIdentity, isAdminUser } from "@/server/identity";
 
 export async function GET() {
   await connection();
@@ -15,7 +15,7 @@ export async function GET() {
     let user: MeDTO["user"] = null;
     if (ident.user) {
       const p = await ensureProfile(ident.user.id);
-      user = { id: ident.user.id, handle: p.handle, display_name: p.displayName, is_admin: isAdminEmail(ident.user.email) };
+      user = { id: ident.user.id, handle: p.handle, display_name: p.displayName, is_admin: isAdminUser(ident.user) };
     }
     const anon = !user && ident.anonId ? await anonHandle(ident.anonId) : null;
     return json<MeDTO>({ auth_mode: mode, user, anon_handle: anon });

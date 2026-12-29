@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import type { ResultDTO } from "@/lib/api-types";
 import { fmtInt, formatDuration, formatPuzzleDate } from "../client/format";
 import { readFriend, type FriendScore } from "../client/prefs";
-import { NOT_RANKED_COPY } from "./copy";
+import { NOT_RANKED_COPY, standingCopy } from "./copy";
 import { Countdown } from "./Countdown";
 import { RevealGrid } from "./RevealGrid";
 import { ShareBlock } from "./ShareBlock";
@@ -89,7 +89,8 @@ export function ResultsView({ result, fresh }: { result: ResultDTO; fresh: boole
         {result.ranked && result.rank !== null ? (
           <p className="rank-line">
             #{fmtInt(result.rank)} of {fmtInt(result.total_players)}
-            {result.percentile !== null ? <> · you beat {result.percentile}%</> : null}
+            {" · "}
+            {standingCopy(result.rank, result.total_players, result.percentile)}
           </p>
         ) : result.not_ranked_reason ? (
           <p className="note">{NOT_RANKED_COPY[result.not_ranked_reason]}</p>

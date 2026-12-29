@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { getDb, rowsOf, schema, type DB } from "../db";
-import { withRedis } from "../redis";
+import type { Redis } from "@upstash/redis";
+import { getRedis, withRedis } from "../redis";
 import { closesAtMs, dayStartMs, utcDate } from "../game/rules";
 import { decodeScore, encodeScore } from "./encoding";
 
@@ -53,6 +54,8 @@ export async function renamePlays(date: string, entries: { id: string; handle: s
 // Postgres (source of truth / fallback)
 // ---------------------------------------------------------------------------
 const HANDLE_SQL = sql`coalesce(pr.display_name, pr.handle, ap.handle, 'Player')`;
+/** Whole seconds of submit time: the tiebreak granularity of the Redis composite. */
+const SUBMIT_SEC_SQL = sql`floor(extract(epoch from p.submitted_at))`;
 
 async function puzzleIdFor(db: DB, date: string): Promise<string | null> {
   const [p] = await db.select({ id: dailyPuzzles.id }).from(dailyPuzzles).where(eq(dailyPuzzles.puzzleDate, date)).limit(1);
@@ -69,7 +72,7 @@ export async function eligiblePlaysFromPg(date: string, limit: number | null, db
     left join profiles pr on pr.user_id = p.user_id
     left join anon_players ap on ap.id = p.anon_id
     where p.puzzle_id = ${pid} and p.status = 'submitted' and p.leaderboard_eligible
-    order by p.score desc, p.duration_ms asc, p.submitted_at asc, p.id asc
+    order by p.score desc, p.duration_ms asc, ${SUBMIT_SEC_SQL} asc, p.id desc
     ${limit === null ? sql`` : sql`limit ${limit}`}`);
   return rowsOf<{ id: string; score: number; duration_ms: number; submitted_at: string | Date; handle: string }>(res).map((r) => ({
     id: r.id,
@@ -88,41 +91,133 @@ async function pgCount(db: DB, pid: string): Promise<number> {
 }
 
 async function pgRank(db: DB, pid: string, playId: string): Promise<number | null> {
+  // Same order as the Redis composite: score, duration, submit second, then id (desc, like
+  // Redis' reverse-lexicographic order for equal scores).
   const res = await db.execute(sql`
     with me as (
-      select score, duration_ms, submitted_at, id from plays
+      select score, duration_ms, ${SUBMIT_SEC_SQL} as sec, id from plays p
       where id = ${playId} and puzzle_id = ${pid} and status = 'submitted' and leaderboard_eligible
     )
     select (select count(*)::int from plays p, me
       where p.puzzle_id = ${pid} and p.status = 'submitted' and p.leaderboard_eligible
         and (p.score > me.score
           or (p.score = me.score and p.duration_ms < me.duration_ms)
-          or (p.score = me.score and p.duration_ms = me.duration_ms and p.submitted_at < me.submitted_at)
-          or (p.score = me.score and p.duration_ms = me.duration_ms and p.submitted_at = me.submitted_at and p.id < me.id))
+          or (p.score = me.score and p.duration_ms = me.duration_ms and ${SUBMIT_SEC_SQL} < me.sec)
+          or (p.score = me.score and p.duration_ms = me.duration_ms and ${SUBMIT_SEC_SQL} = me.sec and p.id > me.id))
     ) + 1 as rank from me`);
   const row = rowsOf<{ rank: number }>(res)[0];
   return row ? Number(row.rank) : null;
 }
 
-/** Rebuilds the Redis board for a day from Postgres. */
-export async function rebuildBoard(date: string, dbArg?: DB): Promise<number> {
-  const all = await eligiblePlaysFromPg(date, null, dbArg);
-  await withRedis(async (r) => {
-    await r.del(lbKey(date), nameKey(date));
-    for (let i = 0; i < all.length; i += 500) {
-      const chunk = all.slice(i, i + 500);
+// ---------------------------------------------------------------------------
+// Rebuild: Postgres is the source of truth. Build into temporary keys, publish both keys
+// atomically, then reconcile against a fresh Postgres read to pick up plays recorded or
+// withdrawn while the snapshot was being built.
+// ---------------------------------------------------------------------------
+const BATCH = 500;
+const TMP_TTL_SEC = 600;
+
+async function publishBoard(r: Redis, date: string, all: BoardPlay[]): Promise<void> {
+  const lb = lbKey(date);
+  const nm = nameKey(date);
+  if (!all.length) {
+    await r.del(lb, nm);
+    return;
+  }
+  const tag = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const tlb = `${lb}:tmp:${tag}`;
+  const tnm = `${nm}:tmp:${tag}`;
+  try {
+    for (let i = 0; i < all.length; i += BATCH) {
+      const chunk = all.slice(i, i + BATCH);
       const tx = r.multi();
       const [first, ...rest] = chunk.map((p) => ({ score: compositeFor(p, date), member: p.id }));
-      tx.zadd(lbKey(date), first, ...rest);
-      tx.hset(nameKey(date), Object.fromEntries(chunk.map((p) => [p.id, p.handle])));
+      tx.zadd(tlb, first, ...rest);
+      tx.hset(tnm, Object.fromEntries(chunk.map((p) => [p.id, p.handle])));
+      tx.expire(tlb, TMP_TTL_SEC);
+      tx.expire(tnm, TMP_TTL_SEC);
       await tx.exec();
     }
-    if (all.length) {
-      await r.expire(lbKey(date), TTL_SEC);
-      await r.expire(nameKey(date), TTL_SEC);
+    const tx = r.multi();
+    tx.rename(tlb, lb);
+    tx.rename(tnm, nm);
+    tx.expire(lb, TTL_SEC);
+    tx.expire(nm, TTL_SEC);
+    await tx.exec();
+  } catch (err) {
+    await r.del(tlb, tnm).catch(() => undefined);
+    throw err;
+  }
+}
+
+/** Makes the live board match `all`: upserts every play, removes members not in it. */
+async function reconcileBoard(r: Redis, date: string, all: BoardPlay[]): Promise<void> {
+  const lb = lbKey(date);
+  const nm = nameKey(date);
+  const want = new Set(all.map((p) => p.id));
+  const members = (await r.zrange(lb, 0, -1)) as string[];
+  const extra = members.map(String).filter((m) => !want.has(m));
+  for (let i = 0; i < all.length; i += BATCH) {
+    const chunk = all.slice(i, i + BATCH);
+    const tx = r.multi();
+    const [first, ...rest] = chunk.map((p) => ({ score: compositeFor(p, date), member: p.id }));
+    tx.zadd(lb, first, ...rest);
+    tx.hset(nm, Object.fromEntries(chunk.map((p) => [p.id, p.handle])));
+    tx.expire(lb, TTL_SEC);
+    tx.expire(nm, TTL_SEC);
+    await tx.exec();
+  }
+  if (extra.length) {
+    const tx = r.multi();
+    for (const m of extra) {
+      tx.zrem(lb, m);
+      tx.hdel(nm, m);
     }
+    await tx.exec();
+  }
+}
+
+/**
+ * Rebuilds the Redis board for a day from Postgres. `published` is null when Redis is
+ * unavailable, false when publishing failed (the previous board is left untouched).
+ */
+export async function rebuildBoard(date: string, dbArg?: DB): Promise<{ count: number; published: boolean | null }> {
+  const db = dbArg ?? (await getDb());
+  const all = await eligiblePlaysFromPg(date, null, db);
+  if (!(await getRedis())) return { count: all.length, published: null };
+  const ok = await withRedis(async (r) => {
+    await publishBoard(r, date, all);
+    return true;
   });
-  return all.length;
+  if (!ok) return { count: all.length, published: false };
+  const fresh = await eligiblePlaysFromPg(date, null, db);
+  const reconciled = await withRedis(async (r) => {
+    await reconcileBoard(r, date, fresh);
+    return true;
+  });
+  return { count: fresh.length, published: reconciled === true };
+}
+
+/** Rebuilds at most once per date per instance every REPAIR_COOLDOWN_MS. */
+const REPAIR_COOLDOWN_MS = 30_000;
+const repairAt = new Map<string, number>();
+
+async function repairBoard(date: string, db: DB): Promise<void> {
+  const last = repairAt.get(date);
+  if (last !== undefined && Date.now() - last < REPAIR_COOLDOWN_MS) return;
+  if (!(await getRedis())) return;
+  repairAt.set(date, Date.now());
+  try {
+    // A failed publish doesn't hold the cooldown; Redis' own failure backoff limits retries.
+    if ((await rebuildBoard(date, db)).published !== true) repairAt.delete(date);
+  } catch (err) {
+    repairAt.delete(date);
+    console.warn("[leaderboard] repair failed:", err instanceof Error ? err.message : err);
+  }
+}
+
+export function resetBoardRepairs() {
+  repairAt.clear();
 }
 
 /** Live boards (today, recent past) use Redis when available; old days read Postgres. */
@@ -130,17 +225,20 @@ function redisEligibleDate(date: string): boolean {
   return Date.now() - closesAtMs(date) < 2 * 86_400_000 && date <= utcDate();
 }
 
+/**
+ * Top of the board. Redis is used only when its member count matches Postgres; otherwise
+ * the answer comes from Postgres and the Redis board is repaired.
+ */
 export async function topEntries(date: string, limit = 100, dbArg?: DB): Promise<{ entries: BoardEntry[]; total: number }> {
   const db = dbArg ?? (await getDb());
+  const pid = await puzzleIdFor(db, date);
+  if (!pid) return { entries: [], total: 0 };
+  const total = await pgCount(db, pid);
   if (redisEligibleDate(date)) {
     const viaRedis = await withRedis(async (r) => {
-      let total = await r.zcard(lbKey(date));
-      if (total === 0) {
-        // Redis may have been flushed: rebuild once from Postgres if PG has entries.
-        const pid = await puzzleIdFor(db, date);
-        if (!pid || (await pgCount(db, pid)) === 0) return { entries: [], total: 0 };
-        total = await rebuildBoard(date, db);
-      }
+      const n = await r.zcard(lbKey(date));
+      if (n !== total) return undefined;
+      if (n === 0) return { entries: [] as BoardEntry[], total: 0 };
       const raw = (await r.zrange(lbKey(date), 0, limit - 1, { rev: true, withScores: true })) as (string | number)[];
       const ids: string[] = [];
       const scores: number[] = [];
@@ -158,10 +256,9 @@ export async function topEntries(date: string, limit = 100, dbArg?: DB): Promise
       };
     });
     if (viaRedis) return viaRedis;
+    await repairBoard(date, db);
   }
-  const pid = await puzzleIdFor(db, date);
-  if (!pid) return { entries: [], total: 0 };
-  const [rows, total] = await Promise.all([eligiblePlaysFromPg(date, limit, db), pgCount(db, pid)]);
+  const rows = await eligiblePlaysFromPg(date, limit, db);
   return {
     total,
     entries: rows.map((p, i) => ({ rank: i + 1, playId: p.id, handle: p.handle, score: p.score, durationMs: p.durationMs })),
@@ -170,17 +267,24 @@ export async function topEntries(date: string, limit = 100, dbArg?: DB): Promise
 
 export async function rankOf(date: string, playId: string, dbArg?: DB): Promise<{ rank: number | null; total: number }> {
   const db = dbArg ?? (await getDb());
+  const pid = await puzzleIdFor(db, date);
+  if (!pid) return { rank: null, total: 0 };
+  const total = await pgCount(db, pid);
+  let stale = false;
   if (redisEligibleDate(date)) {
     const viaRedis = await withRedis(async (r) => {
-      const [rank, total] = await Promise.all([r.zrevrank(lbKey(date), playId), r.zcard(lbKey(date))]);
-      if (total === 0) return undefined; // possibly flushed: use PG
-      return { rank: rank === null ? null : rank + 1, total };
+      const [rank, n] = await Promise.all([r.zrevrank(lbKey(date), playId), r.zcard(lbKey(date))]);
+      if (n !== total) {
+        stale = true;
+        return undefined;
+      }
+      // Missing: either not ranked, or a failed write. Postgres decides below.
+      return rank === null ? undefined : { rank: rank + 1, total };
     });
     if (viaRedis) return viaRedis;
   }
-  const pid = await puzzleIdFor(db, date);
-  if (!pid) return { rank: null, total: 0 };
-  const [rank, total] = await Promise.all([pgRank(db, pid, playId), pgCount(db, pid)]);
+  const rank = await pgRank(db, pid, playId);
+  if (redisEligibleDate(date) && (stale || rank !== null)) await repairBoard(date, db);
   return { rank, total };
 }
 
