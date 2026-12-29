@@ -56,6 +56,11 @@ export async function runDailyCron(now = Date.now(), dbArg?: DB): Promise<CronRe
     expired = rowsOf(res).length;
   }
 
+  // Privacy: hashed IP/UA metadata is kept for 30 days only.
+  await db.execute(sql`
+    update plays set ip_hash = null, ua_hash = null
+    where ip_hash is not null and started_at < now() - interval '30 days'`);
+
   const rebuilt = await rebuildBoard(yesterday, db);
   const pool = await poolDaysRemaining(db);
   if (pool.days < 10) alerts.push(`approved pool covers only ${pool.days} more days (real=${pool.real}, ai=${pool.ai})`);
