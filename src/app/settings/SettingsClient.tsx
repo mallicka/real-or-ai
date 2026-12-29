@@ -12,6 +12,7 @@ import { getFlag, PREF_HIGH_CONTRAST, PREF_REDUCE_MOTION, setFlag } from "@/comp
 export function SettingsClient() {
   const [me, setMe] = useState<MeDTO | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [deleted, setDeleted] = useState(false);
 
   useEffect(() => {
     api<MeDTO>("/api/me").then((r) => {
@@ -50,9 +51,9 @@ export function SettingsClient() {
         </p>
       ) : user ? (
         <>
-          <DisplayName initial={user.display_name} handle={user.handle} onSaved={(display_name) => setMe({ ...me, user: { ...user, display_name } })} />
+          {deleted ? null : <DisplayName initial={user.display_name} handle={user.handle} onSaved={(display_name) => setMe({ ...me, user: { ...user, display_name } })} />}
           <SignOut mode={me.auth_mode} />
-          <DeleteAccount />
+          <DeleteAccount onDeleted={() => setDeleted(true)} />
         </>
       ) : (
         <>
@@ -174,7 +175,7 @@ function DisplayName({
 }
 
 const SIGN_OUT_FAILED_MESSAGE =
-  "We couldn't confirm the sign-out with the auth service. This browser's session was cleared, but the session may still be active elsewhere. Try again in a moment.";
+  "We couldn't confirm that you were signed out. Try again in a moment.";
 
 function SignOut({ mode }: { mode: MeDTO["auth_mode"] }) {
   const [busy, setBusy] = useState(false);
@@ -210,8 +211,9 @@ function SignOut({ mode }: { mode: MeDTO["auth_mode"] }) {
   );
 }
 
-function DeleteAccount() {
+function DeleteAccount({ onDeleted }: { onDeleted: () => void }) {
   const router = useRouter();
+  const [deleted, setDeleted] = useState(false);
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -226,6 +228,8 @@ function DeleteAccount() {
     if (r.ok && r.data.signed_out === false) {
       // The data is gone; only the auth-service sign-out wasn't confirmed.
       window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
+      setDeleted(true);
+      onDeleted();
       setError(`Your account data was deleted. ${SIGN_OUT_FAILED_MESSAGE}`);
     } else if (r.ok) {
       window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
@@ -234,6 +238,17 @@ function DeleteAccount() {
       setError(errorMessage(r, "Couldn't delete your account. Try again."));
     }
   };
+
+  if (deleted) {
+    return (
+      <section className="settings-section" aria-labelledby="del-title">
+        <h2 id="del-title">Delete account</h2>
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      </section>
+    );
+  }
 
   return (
     <section className="settings-section" aria-labelledby="del-title">

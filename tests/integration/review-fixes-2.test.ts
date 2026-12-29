@@ -50,13 +50,14 @@ vi.mock("@neon/auth/next/server", () => ({
 }));
 
 // getRedis with an optional delay, to let concurrent callers interleave at that await.
-const redisDelay = vi.hoisted(() => ({ ms: 0 }));
+const redisDelay = vi.hoisted(() => ({ ms: 0, backoff: false }));
 vi.mock("@/server/redis", async (orig) => {
   const actual = await orig<typeof import("@/server/redis")>();
   return {
     ...actual,
     getRedis: async (...args: Parameters<typeof actual.getRedis>) => {
       if (redisDelay.ms) await new Promise((r) => setTimeout(r, redisDelay.ms));
+      if (redisDelay.backoff && !args[0]?.ignoreBackoff) return null; // simulated error backoff
       return actual.getRedis(...args);
     },
   };
@@ -86,6 +87,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   redisDelay.ms = 0;
+  redisDelay.backoff = false;
   vi.unstubAllEnvs();
   (globalThis as { __roaiNeonAuth?: unknown }).__roaiNeonAuth = undefined;
 });
@@ -161,6 +163,24 @@ describe("retirement when the board rebuild fails", () => {
     expect(fake.h.has(nameKey(today))).toBe(false);
     const top = await topEntries(today, 10, db);
     expect(top.entries[0].score).toBe(1); // voided item now counts as correct
+  });
+});
+
+describe("retirement while Redis is in error backoff", () => {
+  it("does not report the board as rebuilt and drops the stale Redis board", async () => {
+    const fake = useFake();
+    await playFull(db, await anon(), 0, 2_000);
+    expect(fake.z.get(lbKey(today))?.size).toBe(1);
+    const warn = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const p = (await loadPuzzle(today, db))!;
+    redisDelay.backoff = true;
+    const r = await retireImage(p.items[3].imageId, "admin@test", db);
+    redisDelay.backoff = false;
+    warn.mockRestore();
+    invalidatePuzzleCache();
+    expect(r).toMatchObject({ ok: true, effect: "voided", boardRebuilt: false });
+    expect(fake.z.has(lbKey(today))).toBe(false);
+    expect(fake.h.has(nameKey(today))).toBe(false);
   });
 });
 

@@ -6,6 +6,7 @@ import { invalidatePuzzleCache } from "./game/puzzle";
 import { addDays, utcDate } from "./game/rules";
 import { ensureScheduled, poolDaysRemaining, unscheduleDay } from "./game/scheduler";
 import { clearAggregateCache, dropBoard, rebuildBoard } from "./leaderboard/store";
+import { getRedis } from "./redis";
 
 const { images, imageReports, puzzleItems, dailyPuzzles, auditLog, plays } = schema;
 
@@ -78,7 +79,10 @@ export async function retireImage(imageId: string, actor: string, dbArg?: DB) {
 async function refreshBoardAfterVoid(date: string, db: DB): Promise<boolean> {
   try {
     const r = await rebuildBoard(date, db);
-    if (r.published !== false) return true;
+    if (r.published === true) return true;
+    // null means rebuildBoard skipped Redis; only fine if Redis isn't configured at all
+    // (not merely in error backoff, which would leave the old board's stale scores).
+    if (r.published === null && !(await getRedis({ ignoreBackoff: true }))) return true;
   } catch (err) {
     console.error("[admin] leaderboard rebuild after void threw:", err instanceof Error ? err.message : err);
   }
