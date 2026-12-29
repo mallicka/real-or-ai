@@ -4,9 +4,20 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "dev:local": "LOCAL_PGLITE_DIR=.local/pglite DEV_AUTH=true next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx scripts/db-migrate.ts",
+    "dev:seed": "tsx scripts/dev-seed.ts",
+    "images:generate": "tsx scripts/images/generate.ts",
+    "images:normalize": "tsx scripts/images/normalize.ts",
+    "images:upload": "tsx scripts/images/upload.ts",
+    "images:ingest": "tsx scripts/images/ingest.ts"
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^6.0.2",

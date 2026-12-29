@@ -42,7 +42,7 @@ export async function getIdentity(opts: { createAnon?: boolean } = {}): Promise<
     await setAnonCookie(anonId);
   }
   if (user) {
-    await ensureProfile(user.id);
+    // Claim first so a brand-new profile adopts this device's generated handle.
     if (anonId) {
       try {
         if (await isUnclaimed(anonId)) await claimAnon(user.id, anonId);
@@ -50,6 +50,7 @@ export async function getIdentity(opts: { createAnon?: boolean } = {}): Promise<
         console.warn("[identity] lazy claim failed:", err instanceof Error ? err.message : err);
       }
     }
+    await ensureProfile(user.id);
   }
   return { user, userId: user?.id ?? null, anonId };
 }
