@@ -44,12 +44,15 @@ export default function PrivacyPage() {
         <h2>Deleting your data</h2>
         <ul>
           <li>
-            Logged in: delete your account in <Link href="/settings">Settings</Link>. This removes your account, plays,
-            streak and leaderboard entries.
+            Logged in: delete your account in <Link href="/settings">Settings</Link>. This removes your profile, plays,
+            streak and leaderboard entries. Your sign-in email record is held by our login provider and may not be
+            removed automatically; if it isn&apos;t, Settings tells you, and you can ask us to remove it through the{" "}
+            <Link href="/report">report page</Link> (choose &quot;Something else&quot; and include your email).
           </li>
           <li>
-            Anonymous: use &quot;Reset this device&apos;s data&quot; in <Link href="/settings">Settings</Link>, or clear
-            your cookies.
+            Anonymous: use &quot;Reset this device&apos;s data&quot; in <Link href="/settings">Settings</Link>. Do this
+            before clearing your cookies: clearing cookies alone doesn&apos;t delete your plays or leaderboard entries,
+            and removes the device ID we need to find them.
           </li>
         </ul>
 

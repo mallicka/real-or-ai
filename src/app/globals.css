@@ -669,7 +669,11 @@ body:has(.game--playing) .site-main {
   padding-bottom: 1rem;
 }
 .play {
-  --frame-h: min(calc((100vw - 2 * var(--gutter)) * 1.25), calc(100vh - var(--header-h) - 11.5rem), 44rem);
+  /* Floor keeps the portrait visible on very short (zoomed) viewports; the page scrolls instead. */
+  --frame-h: max(
+    min(12rem, calc((100vw - 2 * var(--gutter)) * 1.25)),
+    min(calc((100vw - 2 * var(--gutter)) * 1.25), calc(100vh - var(--header-h) - 11.5rem), 44rem)
+  );
   padding-top: 0.75rem;
   display: grid;
   gap: 0.75rem;
@@ -678,7 +682,11 @@ body:has(.game--playing) .site-main {
 }
 @supports (height: 100dvh) {
   .play {
-    --frame-h: min(calc((100vw - 2 * var(--gutter)) * 1.25), calc(100dvh - var(--header-h) - 11.5rem), 44rem);
+    /* Floor keeps the portrait visible on very short (zoomed) viewports; the page scrolls instead. */
+    --frame-h: max(
+      min(12rem, calc((100vw - 2 * var(--gutter)) * 1.25)),
+      min(calc((100vw - 2 * var(--gutter)) * 1.25), calc(100dvh - var(--header-h) - 11.5rem), 44rem)
+    );
   }
 }
 .play-top {

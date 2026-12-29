@@ -122,7 +122,10 @@ export async function unscheduleDay(date: string, dbArg?: DB): Promise<boolean> 
       .from(puzzleItems)
       .where(eq(puzzleItems.puzzleId, p.id))
       .orderBy(asc(puzzleItems.position));
-    await tx.delete(dailyPuzzles).where(eq(dailyPuzzles.id, p.id));
+    // A concurrent unschedule may already have removed the row (and a new schedule may have
+    // claimed the released images): touch nothing if this call deleted nothing.
+    const deleted = await tx.delete(dailyPuzzles).where(eq(dailyPuzzles.id, p.id)).returning({ id: dailyPuzzles.id });
+    if (!deleted.length) return false;
     const ids = items.map((i) => i.imageId);
     if (ids.length) {
       await tx

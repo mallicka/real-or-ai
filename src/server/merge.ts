@@ -73,6 +73,28 @@ export async function claimAnon(userId: string, anonId: string, dbArg?: DB): Pro
   return { merged_plays: r.moved.length, conflicts: r.conflicts.length, skipped: r.skipped };
 }
 
+/**
+ * True when `claimAnon(userId, anonId)` has work to do: the device is unclaimed, or it is
+ * claimed by this same account and still has account-less plays (e.g. an anonymous start
+ * that committed after login claimed the device). Devices of other accounts never match.
+ */
+export async function needsClaim(userId: string, anonId: string, dbArg?: DB): Promise<boolean> {
+  const db = dbArg ?? (await getDb());
+  const [a] = await db
+    .select({
+      c: anonPlayers.claimedByUserId,
+      pending: sql<boolean>`exists (
+        select 1 from plays p
+        where p.anon_id = "anon_players"."id" and p.user_id is null
+          and not ('merged_conflict' = any(p.flags)))`,
+    })
+    .from(anonPlayers)
+    .where(eq(anonPlayers.id, anonId))
+    .limit(1);
+  if (!a) return false;
+  return a.c === null || (a.c === userId && Boolean(a.pending));
+}
+
 /** True when the anon id exists and nobody has claimed it yet (cheap PK lookup). */
 export async function isUnclaimed(anonId: string, dbArg?: DB): Promise<boolean> {
   const db = dbArg ?? (await getDb());

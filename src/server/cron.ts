@@ -32,18 +32,16 @@ export async function runDailyCron(now = Date.now(), dbArg?: DB): Promise<CronRe
     .update(dailyPuzzles)
     .set({ status: "live", publishedAt: sql`coalesce(${dailyPuzzles.publishedAt}, now())` })
     .where(eq(dailyPuzzles.puzzleDate, today));
-  const past = await db
+  await db
     .update(dailyPuzzles)
     .set({ status: "archived" })
-    .where(and(lt(dailyPuzzles.puzzleDate, today), inArray(dailyPuzzles.status, ["scheduled", "live"])))
-    .returning({ id: dailyPuzzles.id });
-  if (past.length) {
-    await db.execute(sql`
-      update images set status = 'used'
-      where status = 'scheduled' and id in (
-        select image_id from puzzle_items where puzzle_id in (
-          select id from daily_puzzles where puzzle_date < ${today}))`);
-  }
+    .where(and(lt(dailyPuzzles.puzzleDate, today), inArray(dailyPuzzles.status, ["scheduled", "live"])));
+  // Not gated on newly archived rows: a retry after a partial run must still clean up.
+  await db.execute(sql`
+    update images set status = 'used'
+    where status = 'scheduled' and id in (
+      select image_id from puzzle_items where puzzle_id in (
+        select id from daily_puzzles where puzzle_date < ${today}))`);
 
   // Expire in-progress plays whose grace window has passed (yesterday's only once its
   // grace has ended; older days always).
@@ -58,7 +56,7 @@ export async function runDailyCron(now = Date.now(), dbArg?: DB): Promise<CronRe
   // Privacy: hashed IP/UA metadata is kept for 30 days only.
   await db.execute(sql`
     update plays set ip_hash = null, ua_hash = null
-    where ip_hash is not null and started_at < now() - interval '30 days'`);
+    where (ip_hash is not null or ua_hash is not null) and started_at < now() - interval '30 days'`);
 
   const board = await rebuildBoard(yesterday, db);
   const rebuilt = board.count;

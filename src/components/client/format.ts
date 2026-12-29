@@ -32,6 +32,11 @@ export function msToNextUtcMidnight(now = Date.now()): number {
   return next - now;
 }
 
+/** Milliseconds until the puzzle after `puzzleDate` opens (00:00 UTC the next day); <= 0 once it has. */
+export function msToPuzzleAfter(puzzleDate: string, now = Date.now()): number {
+  return Date.parse(`${addDaysUtc(puzzleDate, 1)}T00:00:00Z`) - now;
+}
+
 export function formatCountdown(ms: number): string {
   const t = Math.max(0, Math.floor(ms / 1000));
   const h = Math.floor(t / 3600);

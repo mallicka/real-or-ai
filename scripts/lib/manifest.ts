@@ -12,6 +12,11 @@ export const manifestEntrySchema = z
       .min(1)
       .refine((f) => !path.isAbsolute(f) && !f.split(/[\\/]/).includes(".."), {
         message: "must be a path relative to the content dir (no absolute paths or '..')",
+      })
+      // `file` keys plain-object state maps; names like "__proto__" or "constructor" would
+      // alias Object.prototype instead of being stored as records.
+      .refine((f) => !Object.prototype.hasOwnProperty.call(Object.prototype, f), {
+        message: "is a reserved name (rename the file)",
       }),
     label: z.enum(["real", "ai"]),
     source: z.string().min(1),

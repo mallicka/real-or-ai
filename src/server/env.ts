@@ -139,5 +139,7 @@ export function scheduleAheadDays(): number {
 
 export function launchDate(): string | undefined {
   const v = env("LAUNCH_DATE");
-  return v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined;
+  if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return undefined;
+  const t = Date.parse(`${v}T00:00:00Z`);
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === v ? v : undefined;
 }

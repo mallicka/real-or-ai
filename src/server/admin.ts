@@ -47,25 +47,27 @@ export async function retireImage(imageId: string, actor: string, dbArg?: DB) {
   const db = dbArg ?? (await getDb());
   const [img] = await db.select().from(images).where(eq(images.id, imageId)).limit(1);
   if (!img) return { ok: false as const };
-  await db.update(images).set({ status: "retired" }).where(eq(images.id, imageId));
-  const [slot] = await db
-    .select({ puzzleId: puzzleItems.puzzleId, position: puzzleItems.position, date: dailyPuzzles.puzzleDate })
-    .from(puzzleItems)
-    .innerJoin(dailyPuzzles, eq(dailyPuzzles.id, puzzleItems.puzzleId))
-    .where(eq(puzzleItems.imageId, imageId))
-    .limit(1);
-  let effect: "none" | "unscheduled" | "voided" = "none";
+  // Status and its scoring effect (unschedule or void) commit together, so a failure leaves
+  // the image un-retired and the whole retirement retryable. Cache/board refreshes follow.
+  const { slot, effect } = await db.transaction(async (txRaw) => {
+    const tx = txRaw as unknown as DB;
+    await tx.update(images).set({ status: "retired" }).where(eq(images.id, imageId));
+    const [slot] = await tx
+      .select({ puzzleId: puzzleItems.puzzleId, position: puzzleItems.position, date: dailyPuzzles.puzzleDate })
+      .from(puzzleItems)
+      .innerJoin(dailyPuzzles, eq(dailyPuzzles.id, puzzleItems.puzzleId))
+      .where(eq(puzzleItems.imageId, imageId))
+      .limit(1);
+    if (!slot) return { slot, effect: "none" as const };
+    if (slot.date > utcDate() && (await unscheduleDay(slot.date, tx))) return { slot, effect: "unscheduled" as const };
+    await voidItem(tx, slot.puzzleId, slot.position);
+    return { slot, effect: "voided" as const };
+  });
   let boardRebuilt: boolean | null = null;
-  if (slot) {
-    if (slot.date > utcDate() && (await unscheduleDay(slot.date, db))) {
-      effect = "unscheduled";
-    } else {
-      await voidItem(db, slot.puzzleId, slot.position);
-      invalidatePuzzleCache(slot.date);
-      clearAggregateCache();
-      boardRebuilt = await refreshBoardAfterVoid(slot.date, db);
-      effect = "voided";
-    }
+  if (effect === "voided") {
+    invalidatePuzzleCache(slot.date);
+    clearAggregateCache();
+    boardRebuilt = await refreshBoardAfterVoid(slot.date, db);
   }
   await audit(db, actor, "retire_image", imageId, { effect, date: slot?.date ?? null, board_rebuilt: boardRebuilt });
   return { ok: true as const, effect, boardRebuilt };

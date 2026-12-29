@@ -3,8 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { cdnObjectAvailable, hasUploadRecord, ingestDestination, usesRealPostgres } from "../../scripts/lib/ingest-check";
+import { cdnObjectAvailable, checkNormalizedBytes, hasUploadRecord, ingestDestination, usesRealPostgres } from "../../scripts/lib/ingest-check";
 import type { ManifestEntry } from "../../scripts/lib/manifest";
+import { isLoopbackDatabaseUrl } from "../../scripts/lib/local-db";
 import { normalizeAll } from "../../scripts/lib/pipeline";
 import {
   generateImage,
@@ -191,6 +192,60 @@ describe("ingest upload checks", () => {
       throw new TypeError("fetch failed");
     }) as unknown as typeof fetch;
     expect(await cdnObjectAvailable("https://img.example", ID_A, boom)).toBe(false);
+  });
+
+  it("verifies normalized bytes against the recorded digest without throwing", async () => {
+    const webp = await sharp({ create: { width: 1024, height: 1280, channels: 3, background: "#456" } }).webp().toBuffer();
+    expect(await checkNormalizedBytes(webp, sha256Hex(webp))).toEqual({ ok: true, sha256: sha256Hex(webp) });
+    // A different valid WebP swapped in after normalize/upload must not inherit the old record.
+    const other = await sharp({ create: { width: 1024, height: 1280, channels: 3, background: "#654" } }).webp().toBuffer();
+    const swapped = await checkNormalizedBytes(other, sha256Hex(webp));
+    expect(swapped).toMatchObject({ ok: false, reason: expect.stringMatching(/changed since normalize/) });
+    // Corrupt or empty files are reported per entry instead of rejecting.
+    for (const bad of [Buffer.alloc(0), Buffer.from("not an image")]) {
+      const r = await checkNormalizedBytes(bad, sha256Hex(bad));
+      expect(r).toMatchObject({ ok: false, reason: expect.stringMatching(/unreadable/) });
+    }
+    const small = await sharp({ create: { width: 64, height: 80, channels: 3, background: "#000" } }).webp().toBuffer();
+    expect(await checkNormalizedBytes(small, sha256Hex(small))).toMatchObject({ ok: false, reason: expect.stringMatching(/1024×1280 WebP/) });
+  });
+});
+
+describe("dev-seed database guard", () => {
+  it("accepts only loopback Postgres hosts", () => {
+    for (const ok of [
+      "postgres://dev:pw@localhost/game",
+      "postgresql://dev:pw@127.0.0.1:5432/game",
+      "postgres://dev@[::1]:5432/game",
+      "postgres://dev@LOCALHOST/game?sslmode=disable",
+    ]) {
+      expect(isLoopbackDatabaseUrl(ok), ok).toBe(true);
+    }
+  });
+
+  it("rejects remote hosts even when 'localhost' appears elsewhere in the URL", () => {
+    for (const bad of [
+      undefined,
+      "",
+      "not a url",
+      "postgres://dev:pw@db.example.test/game?application_name=localhost",
+      "postgres://dev:localhost@db.example.test/game",
+      "postgres://localhost@db.example.test/game",
+      "postgres://dev@db.example.test/localhost",
+      "postgres://dev@127.0.0.1.evil.test/game",
+      "postgres://dev@localhost.evil.test/game",
+      "postgres://dev@localhost,db.example.test/game",
+      "http://localhost/game",
+      "postgres:///game",
+    ]) {
+      expect(isLoopbackDatabaseUrl(bad), String(bad)).toBe(false);
+    }
+  });
+
+  it("rejects host/hostaddr query overrides", () => {
+    expect(isLoopbackDatabaseUrl("postgres://dev@localhost/game?host=db.example.test")).toBe(false);
+    expect(isLoopbackDatabaseUrl("postgres://dev@localhost/game?hostaddr=203.0.113.5")).toBe(false);
+    expect(isLoopbackDatabaseUrl("postgres://dev@localhost/game?HOST=/var/run/postgresql")).toBe(false);
   });
 });
 

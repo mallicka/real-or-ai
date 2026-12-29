@@ -1,3 +1,6 @@
+import sharp, { type Metadata } from "sharp";
+import { sha256Hex } from "@/server/crypto";
+import { TARGET_HEIGHT, TARGET_WIDTH } from "./normalize";
 import { isUploadedTo, type State, type UploadDestination } from "./state";
 
 type Env = Record<string, string | undefined>;
@@ -44,4 +47,29 @@ export async function cdnObjectAvailable(
   } catch {
     return false;
   }
+}
+
+export type NormalizedBytesCheck = { ok: true; sha256: string } | { ok: false; reason: string };
+
+/**
+ * Checks a normalized file before ingest: its digest must equal the one recorded at
+ * normalize time (upload records and the database row are keyed to it), and it must be a
+ * readable TARGET_WIDTH×TARGET_HEIGHT WebP. Never throws, so one bad file cannot abort
+ * the whole run.
+ */
+export async function checkNormalizedBytes(buf: Buffer, expectedSha256: string): Promise<NormalizedBytesCheck> {
+  const sha256 = sha256Hex(buf);
+  if (sha256 !== expectedSha256) {
+    return { ok: false, reason: "normalized file changed since normalize (re-run images:normalize)" };
+  }
+  let meta: Metadata;
+  try {
+    meta = await sharp(buf).metadata();
+  } catch (err) {
+    return { ok: false, reason: `normalized file unreadable (${(err as Error).message})` };
+  }
+  if (meta.format !== "webp" || meta.width !== TARGET_WIDTH || meta.height !== TARGET_HEIGHT) {
+    return { ok: false, reason: `normalized file is not a ${TARGET_WIDTH}×${TARGET_HEIGHT} WebP` };
+  }
+  return { ok: true, sha256 };
 }

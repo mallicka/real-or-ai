@@ -1,12 +1,10 @@
 import { promises as fs } from "node:fs";
-import sharp from "sharp";
-import { sha256Hex } from "@/server/crypto";
 import { getDb, schema } from "@/server/db";
 import { ensureScheduled, poolDaysRemaining } from "@/server/game/scheduler";
 import { utcDate } from "@/server/game/rules";
 import { CliError, DIR_OPTION, parseCli, parsePositiveInt, resolveContentDir, runMain } from "../lib/cli";
 import { entryExcludedMatch } from "../lib/excluded";
-import { cdnObjectAvailable, hasUploadRecord, ingestDestination, usesRealPostgres } from "../lib/ingest-check";
+import { cdnObjectAvailable, checkNormalizedBytes, hasUploadRecord, ingestDestination, usesRealPostgres } from "../lib/ingest-check";
 import { loadManifest } from "../lib/manifest";
 import { TARGET_HEIGHT, TARGET_WIDTH } from "../lib/normalize";
 import { loadState, normalizedPath } from "../lib/state";
@@ -84,14 +82,15 @@ async function main() {
       console.error(`error: entry ${i} (${e.file}): normalized file missing (re-run images:normalize); skipped`);
       continue;
     }
-    const meta = await sharp(buf).metadata();
-    if (meta.format !== "webp" || meta.width !== TARGET_WIDTH || meta.height !== TARGET_HEIGHT) {
+    const check = await checkNormalizedBytes(buf, rec.output_sha256);
+    if (!check.ok) {
       errors++;
-      console.error(`error: entry ${i} (${e.file}): normalized file is not a ${TARGET_WIDTH}×${TARGET_HEIGHT} WebP; skipped`);
+      console.error(`error: entry ${i} (${e.file}): ${check.reason}; skipped`);
       continue;
     }
+    const { sha256 } = check;
     if (requireUpload) {
-      if (!hasUploadRecord(state, rec.public_id, rec.output_sha256, uploadDest)) {
+      if (!hasUploadRecord(state, rec.public_id, sha256, uploadDest)) {
         errors++;
         console.error(
           `error: entry ${i} (${e.file}): not uploaded${uploadDest ? ` to ${uploadDest.bucket}` : ""} ` +
@@ -118,7 +117,7 @@ async function main() {
       tags: e.tags ?? [],
       width: TARGET_WIDTH,
       height: TARGET_HEIGHT,
-      sha256: sha256Hex(buf),
+      sha256,
       status: "approved",
     });
   }

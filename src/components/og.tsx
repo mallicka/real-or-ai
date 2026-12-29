@@ -66,6 +66,22 @@ export function GenericCard() {
   );
 }
 
+/** Check or cross drawn as SVG paths so correctness isn't conveyed by colour alone (no font glyphs needed). */
+function Mark({ ok }: { ok: boolean }) {
+  return (
+    <svg width="32" height="32" viewBox="0 0 24 24">
+      <path
+        d={ok ? "M4 12.5l5 5L20 6.5" : "M6 6l12 12M18 6L6 18"}
+        fill="none"
+        stroke={C.ink}
+        strokeWidth="3.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function ScoreCard({
   number,
   score,
@@ -101,7 +117,20 @@ export function ScoreCard({
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <div style={{ display: "flex", gap: 10 }}>
           {grid.map((ok, i) => (
-            <div key={i} style={{ width: 56, height: 56, borderRadius: 10, background: ok ? C.ok : C.bad }} />
+            <div
+              key={i}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                width: 56,
+                height: 56,
+                borderRadius: 10,
+                background: ok ? C.ok : C.bad,
+              }}
+            >
+              <Mark ok={ok} />
+            </div>
           ))}
         </div>
         <div style={{ fontSize: 38, fontWeight: 700, color: C.accent }}>Can you beat it?</div>

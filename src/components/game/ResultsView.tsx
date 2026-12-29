@@ -6,7 +6,7 @@ import type { ResultDTO } from "@/lib/api-types";
 import { fmtInt, formatDuration, formatPuzzleDate } from "../client/format";
 import { readFriend, type FriendScore } from "../client/prefs";
 import { NOT_RANKED_COPY, standingCopy } from "./copy";
-import { Countdown } from "./Countdown";
+import { NextPuzzle } from "./Countdown";
 import { RevealGrid } from "./RevealGrid";
 import { ShareBlock } from "./ShareBlock";
 
@@ -120,9 +120,7 @@ export function ResultsView({ result, fresh }: { result: ResultDTO; fresh: boole
             {streak.current > 1 ? `Save your ${streak.current}-day streak` : "Save your streak"} — log in with email
           </Link>
         ) : null}
-        <p className="next-puzzle">
-          Next puzzle in <Countdown />
-        </p>
+        <NextPuzzle puzzleDate={result.puzzle_date} />
       </div>
 
       <h2 className="section-title">The reveal</h2>

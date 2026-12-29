@@ -4,7 +4,7 @@ import { anonHandle, ensureAnon, ensureProfile } from "./account";
 import { getSessionUser, type SessionUser } from "./auth";
 import { ANON_COOKIE, ANON_COOKIE_MAX_AGE, hashIp, hashUa, newUuid, signAnonId, verifyAnonCookie } from "./crypto";
 import { isAdminEmail, isProduction } from "./env";
-import { claimAnon, isUnclaimed } from "./merge";
+import { claimAnon, needsClaim } from "./merge";
 import type { Identity } from "./game/play";
 import { utcDate } from "./game/rules";
 
@@ -48,7 +48,7 @@ export async function getIdentity(opts: { createAnon?: boolean } = {}): Promise<
     // Claim first so a brand-new profile adopts this device's generated handle.
     if (anonId) {
       try {
-        if (await isUnclaimed(anonId)) await claimAnon(user.id, anonId);
+        if (await needsClaim(user.id, anonId)) await claimAnon(user.id, anonId);
       } catch (err) {
         console.warn("[identity] lazy claim failed:", err instanceof Error ? err.message : err);
       }

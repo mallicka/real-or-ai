@@ -10,7 +10,9 @@ export async function PATCH(req: Request) {
     const rl = await rateLimit("profileUser", user.id);
     if (!rl.ok) return tooMany(rl.retryAfterSec);
     const body = await readJson(req);
-    const r = await setDisplayName(user.id, body.display_name ?? null);
+    // readJson yields {} for malformed/non-object bodies: require the field (null clears).
+    if (body.display_name === undefined) return error("invalid_name", 422, "display_name is required");
+    const r = await setDisplayName(user.id, body.display_name);
     if (!r.ok) return error("invalid_name", 422, r.error);
     return json({ display_name: r.display_name });
   } catch (err) {

@@ -7,7 +7,9 @@ import { AuthUiError, claimDevice, sendOtp, verifyOtp, type AuthMode } from "@/l
 import { AUTH_CHANGED_EVENT } from "@/components/AuthNav";
 import { api } from "@/components/client/fetcher";
 
-type Step = "loading" | "email" | "code" | "done" | "already";
+type Step = "loading" | "email" | "code" | "claim" | "done" | "already";
+
+const CLAIM_FAILED_MESSAGE = "You're logged in, but we couldn't move this device's plays to your account. Try again.";
 
 export function LoginClient() {
   const [mode, setMode] = useState<AuthMode | null>(null);
@@ -57,6 +59,20 @@ export function LoginClient() {
     }
   };
 
+  // Runs after sign-in succeeded; a failure here must not send the user back through OTP verification.
+  const runClaim = async () => {
+    try {
+      const c = await claimDevice();
+      if (!c) throw new Error("claim failed");
+      setMerged(c);
+      setError(null);
+      setStep("done");
+    } catch {
+      setError(CLAIM_FAILED_MESSAGE);
+      setStep("claim");
+    }
+  };
+
   const submitCode = async (e: FormEvent) => {
     e.preventDefault();
     if (!mode || busy) return;
@@ -64,15 +80,22 @@ export function LoginClient() {
     setError(null);
     try {
       await verifyOtp(mode, email.trim(), code.trim());
-      const c = await claimDevice();
-      setMerged(c);
-      window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
-      setStep("done");
     } catch (err) {
       fail(err);
-    } finally {
       setBusy(false);
+      return;
     }
+    window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
+    await runClaim();
+    setBusy(false);
+  };
+
+  const retryClaim = async () => {
+    if (busy) return;
+    setBusy(true);
+    await runClaim();
+    window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
+    setBusy(false);
   };
 
   if (step === "loading") {
@@ -101,6 +124,24 @@ export function LoginClient() {
         <p>
           <Link href="/">Back to today&apos;s puzzle</Link> · <Link href="/settings">Settings</Link>
         </p>
+      </div>
+    );
+  }
+
+  if (step === "claim") {
+    return (
+      <div className="form">
+        <p className="form-error" role="alert">
+          {error ?? CLAIM_FAILED_MESSAGE}
+        </p>
+        <div className="row">
+          <button type="button" className="btn btn-primary" onClick={retryClaim} disabled={busy}>
+            {busy ? "Retrying…" : "Try again"}
+          </button>
+          <Link href="/" className="btn btn-ghost">
+            Go to today&apos;s puzzle
+          </Link>
+        </div>
       </div>
     );
   }

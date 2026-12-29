@@ -9,7 +9,16 @@ import { addDaysUtc, fmtInt, formatDuration, formatPuzzleDate, utcToday } from "
 import { NOT_RANKED_COPY } from "@/components/game/copy";
 
 type Tab = "today" | "yesterday";
-type Data = { board: LeaderboardDTO | null; me: MyRankDTO | null; error: string | null };
+type Data = {
+  board: LeaderboardDTO | null;
+  me: MyRankDTO | null;
+  /** Set when only the personal-rank request failed, so it isn't shown as "not played". */
+  meError: string | null;
+  error: string | null;
+  q: string;
+};
+
+const MY_RANK_ERROR = "Your rank isn't available right now.";
 
 export function LeaderboardClient() {
   const [tab, setTab] = useState<Tab>("today");
@@ -30,6 +39,8 @@ export function LeaderboardClient() {
           [tab]: {
             board: b.ok ? b.data : null,
             me: m.ok ? m.data : null,
+            meError: m.ok ? null : errorMessage(m, MY_RANK_ERROR),
+            q,
             error: b.ok ? null : errorMessage(b, "The leaderboard isn't available right now."),
           },
         }));
@@ -39,6 +50,24 @@ export function LeaderboardClient() {
       alive = false;
     };
   }, [tab, data, todayDate]);
+
+  const [retryingMe, setRetryingMe] = useState(false);
+  const retryMe = async () => {
+    const t = tab;
+    const prev = data[t];
+    if (!prev || retryingMe) return;
+    setRetryingMe(true);
+    const m = await api<MyRankDTO>(`/api/leaderboard/me${prev.q}`);
+    setRetryingMe(false);
+    setData((d) => {
+      const cur = d[t];
+      if (!cur) return d;
+      return {
+        ...d,
+        [t]: { ...cur, me: m.ok ? m.data : null, meError: m.ok ? null : errorMessage(m, MY_RANK_ERROR) },
+      };
+    });
+  };
 
   const cur = data[tab];
   const board = cur?.board ?? null;
@@ -135,16 +164,37 @@ export function LeaderboardClient() {
             </ol>
           )}
 
-          <MyRank me={me} tab={tab} />
+          <MyRank me={me} tab={tab} error={cur.meError} retrying={retryingMe} onRetry={retryMe} />
         </>
       )}
     </div>
   );
 }
 
-function MyRank({ me, tab }: { me: MyRankDTO | null; tab: Tab }) {
+function MyRank({
+  me,
+  tab,
+  error,
+  retrying,
+  onRetry,
+}: {
+  me: MyRankDTO | null;
+  tab: Tab;
+  error: string | null;
+  retrying: boolean;
+  onRetry: () => void;
+}) {
   let body: ReactNode;
-  if (!me || !me.played) {
+  if (error) {
+    body = (
+      <>
+        {error}{" "}
+        <button type="button" className="btn btn-ghost" onClick={onRetry} disabled={retrying}>
+          {retrying ? "Retrying…" : "Try again"}
+        </button>
+      </>
+    );
+  } else if (!me || !me.played) {
     body =
       tab === "today" ? (
         <>

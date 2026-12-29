@@ -177,6 +177,11 @@ function DisplayName({
 const SIGN_OUT_FAILED_MESSAGE =
   "We couldn't confirm that you were signed out. Try again in a moment.";
 
+const AUTH_IDENTITY_KEPT_MESSAGE =
+  "Your game data was deleted. Your sign-in email record is kept by our login provider and can't be removed " +
+  "from here. To have it removed, send a request through the report page (choose “Something else” and " +
+  "include your email).";
+
 function SignOut({ mode }: { mode: MeDTO["auth_mode"] }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -213,7 +218,7 @@ function SignOut({ mode }: { mode: MeDTO["auth_mode"] }) {
 
 function DeleteAccount({ onDeleted }: { onDeleted: () => void }) {
   const router = useRouter();
-  const [deleted, setDeleted] = useState(false);
+  const [deleted, setDeleted] = useState<{ text: string; warn: boolean; identityKept: boolean } | null>(null);
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -223,14 +228,20 @@ function DeleteAccount({ onDeleted }: { onDeleted: () => void }) {
     if (confirm !== "DELETE") return;
     setBusy(true);
     setError(null);
-    const r = await api<{ ok: true; signed_out?: boolean }>("/api/me", { method: "DELETE", body: { confirm: "DELETE" } });
+    const r = await api<{ ok: true; auth_user_deleted?: boolean; signed_out?: boolean }>("/api/me", {
+      method: "DELETE",
+      body: { confirm: "DELETE" },
+    });
     setBusy(false);
-    if (r.ok && r.data.signed_out === false) {
-      // The data is gone; only the auth-service sign-out wasn't confirmed.
+    const identityKept = r.ok && r.data.auth_user_deleted === false;
+    const signOutFailed = r.ok && r.data.signed_out === false;
+    if (identityKept || signOutFailed) {
+      // The app data is gone; stay here so the remaining step is visible before leaving the page.
       window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
-      setDeleted(true);
       onDeleted();
-      setError(`Your account data was deleted. ${SIGN_OUT_FAILED_MESSAGE}`);
+      const parts = [identityKept ? AUTH_IDENTITY_KEPT_MESSAGE : "Your account data was deleted."];
+      if (signOutFailed) parts.push(SIGN_OUT_FAILED_MESSAGE);
+      setDeleted({ text: parts.join(" "), warn: signOutFailed, identityKept });
     } else if (r.ok) {
       window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
       router.push("/");
@@ -243,8 +254,16 @@ function DeleteAccount({ onDeleted }: { onDeleted: () => void }) {
     return (
       <section className="settings-section" aria-labelledby="del-title">
         <h2 id="del-title">Delete account</h2>
-        <p className="form-error" role="alert">
-          {error}
+        <p className={deleted.warn ? "form-error" : "form-ok"} role={deleted.warn ? "alert" : "status"}>
+          {deleted.text}
+        </p>
+        <p>
+          {deleted.identityKept ? (
+            <>
+              <Link href="/report">Go to the report page</Link> ·{" "}
+            </>
+          ) : null}
+          <Link href="/">Back to today&apos;s puzzle</Link>
         </p>
       </section>
     );
@@ -254,7 +273,9 @@ function DeleteAccount({ onDeleted }: { onDeleted: () => void }) {
     <section className="settings-section" aria-labelledby="del-title">
       <h2 id="del-title">Delete account</h2>
       <p className="muted">
-        Permanently deletes your account, your plays, streaks and leaderboard entries. This can&apos;t be undone.
+        Permanently deletes your profile, plays, streaks and leaderboard entries. This can&apos;t be undone. Your
+        sign-in email record is held by our login provider; if it can&apos;t be removed automatically, we&apos;ll
+        tell you how to request its removal.
       </p>
       <form className="form" onSubmit={submit}>
         <div className="field">
@@ -305,8 +326,7 @@ function ResetAnon() {
     <section className="settings-section" aria-labelledby="reset-title">
       <h2 id="reset-title">Reset this device&apos;s data</h2>
       <p className="muted">
-        Deletes the plays, streak and leaderboard entries stored for this device. You won&apos;t be able to replay
-        today&apos;s puzzle.
+        Deletes the plays, streak and leaderboard entries stored for this device.
       </p>
       {msg ? (
         <p className={msg.ok ? "form-ok" : "form-error"} role={msg.ok ? "status" : "alert"}>

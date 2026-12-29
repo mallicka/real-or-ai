@@ -89,6 +89,21 @@ export async function eligiblePlaysFromPg(date: string, limit: number | null, db
   }));
 }
 
+/**
+ * Current handles for the given plays. Redis' name hash can miss a rename (renamePlays is
+ * best-effort and a Redis failure there is not retried), so served names come from here.
+ */
+async function handlesFromPg(db: DB, ids: string[]): Promise<Map<string, string>> {
+  if (!ids.length) return new Map();
+  const res = await db.execute(sql`
+    select p.id, ${HANDLE_SQL} as handle
+    from plays p
+    left join profiles pr on pr.user_id = p.user_id
+    left join anon_players ap on ap.id = p.anon_id
+    where p.id in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`);
+  return new Map(rowsOf<{ id: string; handle: string }>(res).map((r) => [r.id, r.handle]));
+}
+
 async function pgCount(db: DB, pid: string): Promise<number> {
   const res = await db.execute(
     sql`select count(*)::int as n from plays where puzzle_id = ${pid} and status = 'submitted' and leaderboard_eligible`,
@@ -282,7 +297,11 @@ export async function topEntries(date: string, limit = 100, dbArg?: DB): Promise
         }),
       };
     });
-    if (viaRedis) return viaRedis;
+    if (viaRedis) {
+      const current = await handlesFromPg(db, viaRedis.entries.map((e) => e.playId));
+      for (const e of viaRedis.entries) e.handle = current.get(e.playId) ?? e.handle;
+      return viaRedis;
+    }
     await repairBoard(date, db);
   }
   const rows = await eligiblePlaysFromPg(date, limit, db);

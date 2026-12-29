@@ -74,12 +74,19 @@ export async function claimDevice(): Promise<{ merged_plays: number; conflicts: 
   return res.ok ? res.json() : null;
 }
 
-/** Signs out; resolves false when the server could not confirm the sign-out. */
+/** True only when a Better Auth client result explicitly confirms success. */
+export function signOutConfirmed(r: unknown): boolean {
+  if (!r || typeof r !== "object") return false;
+  const { data, error } = r as { data?: { success?: unknown } | null; error?: unknown };
+  return !error && data?.success === true;
+}
+
+/** Signs out; resolves false when neither the auth client nor the server confirmed the sign-out. */
 export async function signOut(mode: AuthMode): Promise<boolean> {
   if (mode === "neon") {
     try {
       const c = await neonClient();
-      await c.signOut();
+      if (signOutConfirmed(await c.signOut())) return true;
     } catch {
       // fall through to server-side sign-out
     }

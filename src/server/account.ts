@@ -77,6 +77,9 @@ export async function deleteAccountData(userId: string, dbArg?: DB): Promise<{ p
     if (doomed.length) await tx.delete(plays).where(inArray(plays.id, doomed.map((d) => d.id)));
     if (anonIds.length) await tx.delete(anonPlayers).where(inArray(anonPlayers.id, anonIds));
     await tx.update(imageReports).set({ reporterUserId: null }).where(eq(imageReports.reporterUserId, userId));
+    if (anonIds.length) {
+      await tx.update(imageReports).set({ reporterAnonId: null }).where(inArray(imageReports.reporterAnonId, anonIds));
+    }
     await tx.delete(profiles).where(eq(profiles.userId, userId));
     return doomed;
   });
@@ -84,12 +87,15 @@ export async function deleteAccountData(userId: string, dbArg?: DB): Promise<{ p
   return { plays: r.length };
 }
 
-/** Clears an unclaimed device's anonymous data. Claimed devices just drop the cookie. */
+/**
+ * Clears a device's anonymous (account-less) data. An unclaimed device row is deleted too;
+ * a claimed one is kept, since account-bound plays still reference it.
+ */
 export async function resetAnonData(anonId: string, dbArg?: DB): Promise<{ plays: number }> {
   const db = dbArg ?? (await getDb());
   const r = await db.transaction(async (tx) => {
     const [a] = await tx.select().from(anonPlayers).where(eq(anonPlayers.id, anonId)).for("update");
-    if (!a || a.claimedByUserId) return [];
+    if (!a) return [];
     const doomed = await tx
       .select({ id: plays.id, date: dailyPuzzles.puzzleDate })
       .from(plays)
@@ -97,7 +103,7 @@ export async function resetAnonData(anonId: string, dbArg?: DB): Promise<{ plays
       .where(and(eq(plays.anonId, anonId), isNull(plays.userId)));
     if (doomed.length) await tx.delete(plays).where(inArray(plays.id, doomed.map((d) => d.id)));
     await tx.update(imageReports).set({ reporterAnonId: null }).where(eq(imageReports.reporterAnonId, anonId));
-    await tx.delete(anonPlayers).where(eq(anonPlayers.id, anonId));
+    if (!a.claimedByUserId) await tx.delete(anonPlayers).where(eq(anonPlayers.id, anonId));
     return doomed;
   });
   for (const d of r) await withdrawPlay(d.date, d.id);

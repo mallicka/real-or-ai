@@ -18,6 +18,7 @@ import sharp from "sharp";
 import { getDb, schema } from "../src/server/db";
 import { newPublicId, sha256Hex } from "../src/server/crypto";
 import { ensureScheduled } from "../src/server/game/scheduler";
+import { isLoopbackDatabaseUrl } from "./lib/local-db";
 
 const DEFAULT_PGLITE_DIR = ".local/pglite";
 
@@ -39,8 +40,10 @@ async function main() {
     process.env.LOCAL_PGLITE_DIR = DEFAULT_PGLITE_DIR;
     console.log(`LOCAL_PGLITE_DIR not set; using ${DEFAULT_PGLITE_DIR}`);
   }
-  if (!process.env.LOCAL_PGLITE_DIR && !/localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL ?? "")) {
-    throw new Error("Set LOCAL_PGLITE_DIR (recommended) or a localhost DATABASE_URL.");
+  if (!process.env.LOCAL_PGLITE_DIR && !isLoopbackDatabaseUrl(process.env.DATABASE_URL)) {
+    throw new Error(
+      "Set LOCAL_PGLITE_DIR (recommended) or a DATABASE_URL whose host is localhost/127.0.0.1/[::1] (no host/hostaddr query parameters).",
+    );
   }
   const perLabel = Number(values["per-label"]);
   const days = Number(values.days);

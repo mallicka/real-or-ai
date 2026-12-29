@@ -149,7 +149,7 @@ export function GameIsland({ intro, aside }: { intro: ReactNode; aside?: ReactNo
       setAnnounce(
         `Locked in: ${g === "real" ? "real photo" : "AI"}. Portrait ${d.next_position + 1} of ${play.itemCount}.`,
       );
-      setState({ k: "playing", play: { ...play, items, next: d.next_position, answered: position + 1 } });
+      setState({ k: "playing", play: { ...play, items, next: d.next_position, answered: d.next_position } });
       return;
     }
     if (r.status === 409 || r.status === 401) {

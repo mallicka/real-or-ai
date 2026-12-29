@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { entryExcludedMatch, excludedSourceMatch } from "../../scripts/lib/excluded";
 import { ManifestError, validateManifest } from "../../scripts/lib/manifest";
 import { buildPrompt, PROMPT_AXES } from "../../scripts/lib/prompts";
@@ -47,6 +47,13 @@ describe("manifest validation", () => {
     for (const i of [0, 1, 2, 3, 4, 5]) expect(msg).toContain(`entry ${i}:`);
     expect(msg).toMatch(/entry 7: file .* duplicates entry 6/);
     expect(() => validateManifest({})).toThrow(/array/);
+  });
+
+  it("rejects file names that alias Object.prototype keys in state maps", () => {
+    for (const file of ["__proto__", "constructor", "hasOwnProperty"]) {
+      expect(() => validateManifest([{ ...real, file }]), file).toThrow(/reserved name/);
+    }
+    expect(validateManifest([{ ...real, file: "raw/__proto__.jpg" }])).toHaveLength(1);
   });
 });
 
@@ -105,8 +112,23 @@ describe("cli helpers", () => {
     expect(() => pickProvider("fal", { REPLICATE_API_TOKEN: "t" })).toThrow(/FAL_KEY/);
     expect(() => pickProvider("midjourney", { FAL_KEY: "k" })).toThrow(/--provider/);
   });
-  it("resolves the content dir relative to cwd", () => {
-    expect(resolveContentDir("/abs/x", "/repo")).toBe("/abs/x");
-    expect(resolveContentDir(undefined, "/work/repo")).toMatch(/real-or-ai-assets$/);
+  describe("resolveContentDir", () => {
+    const saved = process.env.CONTENT_DIR;
+    afterEach(() => {
+      if (saved === undefined) delete process.env.CONTENT_DIR;
+      else process.env.CONTENT_DIR = saved;
+    });
+
+    it("resolves the content dir relative to cwd", () => {
+      delete process.env.CONTENT_DIR;
+      expect(resolveContentDir("/abs/x", "/repo")).toBe("/abs/x");
+      expect(resolveContentDir(undefined, "/work/repo")).toMatch(/real-or-ai-assets$/);
+    });
+
+    it("uses CONTENT_DIR when no --dir is given", () => {
+      process.env.CONTENT_DIR = "/tmp/portrait-assets";
+      expect(resolveContentDir(undefined, "/work/repo")).toBe("/tmp/portrait-assets");
+      expect(resolveContentDir("/abs/x", "/work/repo")).toBe("/abs/x");
+    });
   });
 });

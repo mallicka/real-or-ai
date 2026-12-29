@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
   await connection();
   const today = utcDate();
   const date = req.nextUrl.searchParams.get("date") ?? today;
-  const limit = Math.min(100, Math.max(1, Number(req.nextUrl.searchParams.get("limit") ?? 100) || 100));
+  const limit = Math.min(100, Math.max(1, Math.floor(Number(req.nextUrl.searchParams.get("limit") ?? 100)) || 100));
   if (!isValidDate(date) || date > today) return error("bad_date", 400);
   const empty: LeaderboardDTO = { puzzle_date: date, puzzle_number: null, final: false, total_players: 0, mean_score: null, histogram: Array(11).fill(0), entries: [] };
   if (!databaseConfigured()) return json(empty);

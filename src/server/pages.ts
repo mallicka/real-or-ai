@@ -37,14 +37,16 @@ export async function getSharePublic(shareId: string): Promise<SharePublic | nul
     .innerJoin(puzzleItems, and(eq(puzzleItems.puzzleId, row.play.puzzleId), eq(puzzleItems.position, playAnswers.position)))
     .where(eq(playAnswers.playId, row.play.id))
     .orderBy(playAnswers.position);
+  // Score from the same snapshot as the grid (moderation may void items between queries).
+  const grid = answers.map((a) => a.correct || a.voided);
   return {
     share_id: shareId,
     puzzle_number: row.number,
     puzzle_date: row.date,
-    score: row.play.score,
+    score: grid.filter(Boolean).length,
     item_count: answers.length,
     duration_ms: row.play.durationMs,
-    grid: answers.map((a) => a.correct || a.voided),
+    grid,
     handle: await handleFor(db, row.play),
   };
 }

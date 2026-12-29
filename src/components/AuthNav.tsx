@@ -12,15 +12,18 @@ export function AuthMenuItems() {
   const [me, setMe] = useState<MeDTO | null>(null);
 
   useEffect(() => {
-    let alive = true;
-    const load = () =>
-      api<MeDTO>("/api/me").then((r) => {
-        if (alive && r.ok) setMe(r.data);
+    // Only the latest request may update state; older responses can resolve out of order.
+    let gen = 0;
+    const load = () => {
+      const mine = ++gen;
+      return api<MeDTO>("/api/me").then((r) => {
+        if (mine === gen && r.ok) setMe(r.data);
       });
+    };
     load();
     window.addEventListener(AUTH_CHANGED_EVENT, load);
     return () => {
-      alive = false;
+      gen = -1;
       window.removeEventListener(AUTH_CHANGED_EVENT, load);
     };
   }, []);
