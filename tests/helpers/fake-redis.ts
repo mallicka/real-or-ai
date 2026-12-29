@@ -43,7 +43,7 @@ export class FakeRedis {
     const i = this.sorted(k).findIndex(([mm]) => mm === m);
     return i < 0 ? null : i;
   }
-  async zrange(k: string, start: number, stop: number, _opts?: { rev?: boolean; withScores?: boolean }) {
+  async zrange(k: string, start: number, stop: number) {
     this.guard();
     const out: (string | number)[] = [];
     for (const [m, s] of this.sorted(k).slice(start, stop + 1)) out.push(m, s);
